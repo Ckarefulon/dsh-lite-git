@@ -620,28 +620,47 @@ test('a file that comes back with the same name after leaving the list is ticked
 
 // -------------------------------------------------------- the Shift range
 //
-// The gesture, in the user's words: 首末点击的前后都按住 Shift 就改变中间所有的状态；
-// 不松开再点就改变端点，松开就是新一批；改变状态就是反转. So: the range runs from the
-// anchor to the pressed row *including both ends*, it inverts rather than sets,
-// and holding Shift keeps the anchor so each press only moves the far end.
+// A Shift range is a range of *ticks*: press the first file's checkbox, hold
+// Shift, press another, and every row from the anchor to the pressed one (both
+// ends included) takes the state the pressed tick is being given — the same
+// behaviour as a checkbox list in a file manager. Holding Shift keeps the
+// anchor, so each press only moves the far end; letting go starts a new batch
+// from the row pressed last.
 
-test('Shift-clicking a row inverts the rows between it and the anchor', async () => {
+test('Shift-clicking paints the anchor through the pressed row with one state', async () => {
   const panel = createPanel({ files: [{ path: 'a.txt' }, { path: 'b.txt' }, { path: 'c.txt' }, { path: 'd.txt' }] })
   await panel.mount()
-  // Everything starts ticked. Press b — that is where the batch starts — then
-  // hold Shift and press d: everything between b and d inverts, d included, so c
-  // and d come unticked. b stays as its own press left it: it is the anchor, not
-  // part of the range.
+  // Everything starts ticked. Press b — that press unticked it and set the
+  // anchor — then hold Shift and press d: d was ticked when the batch opened,
+  // so the whole b..d range is cleared.
   await panel.clickRow('b.txt')
   assert.deepEqual(panel.ticked(), ['a.txt', 'c.txt', 'd.txt'], 'a plain press on the first row is still a plain press')
 
   await panel.clickRow('d.txt', { shift: true })
-  assert.deepEqual(panel.ticked(), ['a.txt'], 'c and d inverted; the anchor b keeps the untick its own press gave it')
+  assert.deepEqual(panel.ticked(), ['a.txt'], 'b..d should all be unticked')
 
-  // Pressing back towards the anchor retraces the range rather than inverting it
-  // a second time: d comes back, c stays inverted.
+  // Pressing back towards the anchor retraces the range rather than clearing
+  // anything twice: d comes back to the state it had when the batch opened, c
+  // stays inside the range and unticked.
   await panel.clickRow('c.txt', { shift: true })
-  assert.deepEqual(panel.ticked(), ['a.txt', 'd.txt'], 'd comes back; the anchor b is still unticked from its own press')
+  assert.deepEqual(panel.ticked(), ['a.txt', 'd.txt'], 'd comes back; b and c stay unticked')
+})
+
+test('the range includes the anchor and makes a mixed span uniform', async () => {
+  const panel = createPanel({ files: [{ path: 'a.txt' }, { path: 'b.txt' }, { path: 'c.txt' }, { path: 'd.txt' }] })
+  await panel.mount()
+  // a and c ticked, b and d unticked: a mixed list.
+  await panel.untick('b.txt')
+  await panel.untick('d.txt')
+  assert.deepEqual(panel.ticked(), ['a.txt', 'c.txt'])
+
+  // Press c (unticking it, and making it the anchor), then Shift-press d: d was
+  // unticked when the batch opened, so the whole c..d range is ticked again —
+  // the anchor included, and c is not flipped back off.
+  await panel.clickRow('c.txt')
+  assert.deepEqual(panel.ticked(), ['a.txt'])
+  await panel.clickRow('d.txt', { shift: true })
+  assert.deepEqual(panel.ticked(), ['a.txt', 'c.txt', 'd.txt'], 'the anchor was excluded or the span was flipped row by row')
 })
 
 test('holding Shift keeps the same anchor, so each press moves the far end', async () => {
@@ -663,36 +682,17 @@ test('letting Shift go starts a new batch from the row pressed last', async () =
   const panel = createPanel({ files: [{ path: 'a.txt' }, { path: 'b.txt' }, { path: 'c.txt' }, { path: 'd.txt' }] })
   await panel.mount()
 
-  // a is the anchor; Shift to d inverts b..d, so everything is unticked.
+  // a is the anchor; Shift to d clears b..d, so everything is unticked.
   await panel.clickRow('a.txt')
   await panel.clickRow('d.txt', { shift: true })
   assert.deepEqual(panel.ticked(), [])
 
   await panel.releaseShift()
 
-  // A new batch, measured from d — the row the last batch stopped on. Pressing b
-  // with Shift inverts c only: d is the anchor and keeps the untick it ended the
-  // last batch with, and b keeps its own state too — the range is what lies
-  // between the two ends, which is "松开就是新一批".
+  // A new batch, measured from d — the row the last batch stopped on. Pressing
+  // b with Shift clears the d..b range, which turns b, c and d all back on.
   await panel.clickRow('b.txt', { shift: true })
-  assert.deepEqual(panel.ticked(), ['b.txt', 'c.txt'], 'the new range runs from the anchor d back to b, turning c on again')
-})
-
-test('a Shift range inverts each row against how it was, it does not clear the whole range', async () => {
-  const panel = createPanel({ files: [{ path: 'a.txt' }, { path: 'b.txt' }, { path: 'c.txt' }, { path: 'd.txt' }] })
-  await panel.mount()
-  await panel.untick('b.txt')
-  await panel.untick('c.txt')
-  assert.deepEqual(panel.ticked(), ['a.txt', 'd.txt'])
-
-  await panel.clickRow('b.txt')
-  assert.deepEqual(panel.ticked(), ['a.txt', 'b.txt', 'd.txt'])
-
-  await panel.clickRow('d.txt', { shift: true })
-  // The range from b to d is inverted against the snapshot taken when this batch
-  // started: c was unticked and comes back, d was ticked and goes off. The anchor
-  // b keeps the tick its own press gave it.
-  assert.deepEqual(panel.ticked(), ['a.txt', 'b.txt', 'c.txt'])
+  assert.deepEqual(panel.ticked(), ['b.txt', 'c.txt', 'd.txt'], 'the new range did not run from the last pressed row')
 })
 
 test('a conflicted row in the middle of a range is left alone', async () => {

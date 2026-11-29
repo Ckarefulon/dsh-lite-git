@@ -273,12 +273,12 @@ cannot be confused. The Shift range is a range *of ticks* for the same reason: i
 starts on a checkbox and ends on one.
 
 **The Shift range is one gesture with one snapshot.** A press on a row with Shift
-held ranges from the *anchor* (the row the previous press landed on) to this one
-and **inverts** every row in between against how the list looked when the batch
-started:
+held ranges from the *anchor* (the row the previous press landed on) to this one,
+both ends included, and every row in the range takes the state the pressed row is
+being given — an unticked row makes the whole range ticked, a ticked row makes the
+whole range unticked:
 
-- the anchor itself is excluded from the inversion — it is the reference point,
-  and the press that set it already settled its own tick;
+- a mixed range is made uniform; it is never flipped row by row;
 - holding Shift keeps the anchor, so pressing further along **moves the far end**
   of one batch rather than starting a new one;
 - rows that leave the range (the pointer moved back) are restored to that
