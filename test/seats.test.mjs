@@ -898,4 +898,30 @@ test('the branch name opens a menu of local branches, and can cut a new one', ()
   const rows0 = findAll(empty, (node) => attr(node, 'data-lite-git-branch') !== undefined)
   assert.equal(rows0.length, 0)
   assert.ok(find(empty, (node) => node.props?.className === 'lite-git-menuHint') !== null, 'and explains the empty list')
+
+  // Remote branches: a separate section, and each row is one press that creates
+  // the local branch tracking it. A remote branch that already has a local one is
+  // never here — the host filters it — which is what keeps the two lists disjoint.
+  const remotes = [
+    { name: 'release/1.x', remote: 'origin', ref: 'origin/release/1.x', oid: 'ccccccc', at: null },
+    { name: 'docs', remote: 'origin', ref: 'origin/docs', oid: 'ddddddd', at: null },
+  ]
+  const withRemotes = (list) => ({ ...status(branches), remoteBranches: list })
+
+  const noRemotes = render(branches, true)
+  assert.equal(findAll(noRemotes, (node) => attr(node, 'data-lite-git-remotebranch') !== undefined).length, 0, 'no remote section without remote branches')
+
+  bundle.seed([withRemotes(remotes), 'ready', null, null, null, new Set(), '', '', false, null, '', false, false, '', '', true, ''])
+  const remoteTree = bundle.renderChecked('GitBody', body.component, { ...props, t })
+  const remoteRows = findAll(remoteTree, (node) => attr(node, 'data-lite-git-remotebranch') !== undefined)
+  assert.deepEqual(remoteRows.map((row) => attr(row, 'data-lite-git-remotebranch')), ['origin/release/1.x', 'origin/docs'])
+  assert.deepEqual(remoteRows.map((row) => row.props.disabled), [false, false], 'a remote row is pressable')
+  // The row says what the press does, in words: "bring it down" is not deducible
+  // from a branch name alone.
+  const tags = findAll(remoteTree, (node) => node.props?.className === 'lite-git-menuTag')
+  assert.ok(tags.some((node) => [].concat(node.children).join('') === '拉下来'), tags.map((node) => [].concat(node.children).join('')))
+
+  // A remote row carries its full ref in the DOM, which is what a browser fixture
+  // would press; the payload it sends is `S26`'s job (test/e2e.mjs), where git
+  // itself is asked whether the branch and its upstream came out right.
 })

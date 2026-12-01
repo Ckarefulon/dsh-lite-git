@@ -1782,6 +1782,99 @@ async function main() {
     ok('the dirty file is still there, untouched', stillHere.body.files.some((file) => file.path === 'a.txt'), stillHere.body.files)
   }
 
+  // ---------------------------------------- S27: bringing a remote branch down
+  //
+  // The one remote-branch flow this panel has, and the reason the list is
+  // filtered: a remote branch with no local counterpart is a press that can do
+  // something; one that already has a local branch is a press that can only
+  // confuse. `origin/HEAD` is the third case — a symbolic ref that both
+  // `git branch -r` and `for-each-ref` spell `origin`, and that is not a branch.
+
+  section('S27 a remote branch is brought down as a local branch that tracks it')
+  {
+    const workspace = join(scratch, 'track-repo')
+    const remote = join(scratch, 'track-origin.git')
+    await mkdir(remote, { recursive: true })
+    await git(remote, ['init', '-q', '--bare', '-b', 'main'])
+    await initRepo(workspace)
+    await put(join(workspace, 'a.txt'), 'one\n')
+    await commitAll(workspace, 'init')
+    await git(workspace, ['remote', 'add', 'origin', remote])
+    await git(workspace, ['push', '-q', '-u', 'origin', 'main'])
+
+    // A branch that exists only on the remote: the case the feature is for.
+    await git(workspace, ['push', '-q', 'origin', 'main:release/1.x'])
+    // And a second one, so the ordering is visible.
+    await git(workspace, ['push', '-q', 'origin', 'main:docs'])
+    await git(workspace, ['fetch', '-q', '--prune'])
+
+    const harness = createHarness({ workspacePath: workspace, stateDir: join(scratch, 'state-27') })
+
+    const listed = await harness.call(ACTIONS.STATUS, { sessionId: SESSION })
+    const offered = (listed.body.remoteBranches ?? []).map((row) => row.ref)
+    ok('the branch that exists only on the remote is offered', offered.includes('origin/release/1.x'), offered)
+    eq('and its local counterpart is not offered twice', offered.includes('origin/main'), false)
+    // `origin/HEAD` is a symbolic ref, not a branch. Offering it would produce a
+    // row named `origin` whose press fails with git's "a branch cannot be used".
+    eq('the remote HEAD symbolic ref is not offered as a branch', offered.includes('origin'), false)
+    eq('the list is sorted by the full remote ref', offered, [...offered].sort())
+    const row = (listed.body.remoteBranches ?? []).find((entry) => entry.ref === 'origin/release/1.x')
+    eq('a remote row keeps its bare name, which is what the local branch will be called', row.name, 'release/1.x')
+    eq('and names the remote it came from', row.remote, 'origin')
+
+    // The press: one command creates the local branch, sets its upstream, and
+    // switches to it. Asserted against git itself, not against the payload.
+    const brought = await harness.call(ACTIONS.CHECKOUT, {
+      sessionId: SESSION,
+      name: 'release/1.x',
+      remoteRef: 'origin/release/1.x',
+    })
+    eq('bringing it down is ok', brought.body.ok, true)
+    eq('it reports what it tracks', brought.body.checkout.tracked, 'origin/release/1.x')
+    eq('and the checkout moved', brought.body.branch.head, 'release/1.x')
+    eq('with the upstream git set up', brought.body.branch.upstream, 'origin/release/1.x')
+    eq('level with it, not behind', [brought.body.branch.ahead, brought.body.branch.behind], [0, 0])
+
+    // The local branch is real, and so is the tracking configuration.
+    const localBranches = (await git(workspace, ['branch', '--format=%(refname:short)'])).stdout.split('\n').map((line) => line.trim())
+    ok('the local branch exists', localBranches.includes('release/1.x'), localBranches)
+    eq(
+      'and git agrees about its upstream',
+      (await git(workspace, ['rev-parse', '--abbrev-ref', 'release/1.x@{upstream}'])).stdout.trim(),
+      'origin/release/1.x',
+    )
+
+    // Now that it has a local branch, it is no longer a "bring it down" row — it
+    // is a row in the list above, which is the whole point of the filter.
+    const after = await harness.call(ACTIONS.STATUS, { sessionId: SESSION })
+    const nowOffered = (after.body.remoteBranches ?? []).map((entry) => entry.ref)
+    eq('the branch that is now local is no longer offered as a remote one', nowOffered.includes('origin/release/1.x'), false)
+    ok('and it is listed as a local branch, marked current', after.body.branches.some((entry) => entry.name === 'release/1.x' && entry.current === true), after.body.branches)
+
+    // A remote ref that is not usable is refused rather than half-run. Two
+    // shapes: a malformed ref (rejected before git sees it) and a well-formed one
+    // that no longer exists (git's "invalid reference", reported as "refresh and
+    // retry" — a menu read a moment ago can name a branch since deleted).
+    for (const [remoteRef, why] of [
+      ['not-a-ref with space', 'malformed'],
+      ['origin/does-not-exist', 'well-formed but gone'],
+    ]) {
+      const bogus = await harness.call(ACTIONS.CHECKOUT, { sessionId: SESSION, name: 'whatever', remoteRef })
+      eq(`a bad remoteRef (${why}) is refused`, bogus.body.ok, false)
+      eq(`with a string code rather than a crash (${why})`, typeof bogus.body.error?.code, 'string')
+      ok(`and a sentence naming the ref (${why})`, bogus.body.error.message.includes(remoteRef), bogus.body.error)
+    }
+    const noBranch = (await git(workspace, ['branch', '--format=%(refname:short)'])).stdout
+    eq('and none of those created a branch', noBranch.includes('whatever'), false)
+
+    // A repository with no remote has nothing to offer, and says so by offering
+    // nothing rather than by failing.
+    const lonely = await freshRepo('track-no-remote')
+    const lonelyHarness = createHarness({ workspacePath: lonely, stateDir: join(scratch, 'state-27b') })
+    const quiet = await lonelyHarness.call(ACTIONS.STATUS, { sessionId: SESSION })
+    eq('a repository with no remote has no remote branches to offer', quiet.body.remoteBranches, [])
+  }
+
   console.log('')
   console.log(`${checks} checks, ${failures} failures`)
   if (failures > 0) {

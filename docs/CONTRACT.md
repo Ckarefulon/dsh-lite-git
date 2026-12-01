@@ -80,7 +80,7 @@ the host sends is already user-facing (Chinese), and the browser half localises
 | `push` | `sessionId` | `{ action: 'push', outcome, ...status }` |
 | `fetch` | `sessionId` | `{ action: 'fetch', outcome, ...status }` |
 | `pull` | `sessionId` | `{ action: 'pull', outcome: { upstream, behind, changed, output, branch }, ...status }` |
-| `checkout` | `sessionId`, `name`, `create?` | `{ checkout: { name, created, branch }, ...status }` |
+| `checkout` | `sessionId`, `name`, `create?`, `remoteRef?` | `{ checkout: { name, created, tracked, branch }, ...status }` |
 | `discard` | `sessionId`, `paths: string[] \| null`, `hardDelete` | `{ discard, ...status }` |
 | `fileDiff` | `sessionId`, `path` | `{ diff }` |
 | `trashList` | `sessionId`, `all?` | `{ entries, total, showAll, repoRoot }` |
@@ -113,6 +113,7 @@ excluded into the commit.
   repoRoot, repoName, head: { oid, short, subject },
   branch: { oid, head, upstream, ahead, behind, detached, unborn },
   branches: [{ name, current, upstream, oid, at }],
+  remoteBranches: [{ name, remote, ref, oid, at }],
   remotes: string[],
   files: [{ path, origPath?, index, worktree, kind, untracked, conflicted,
             staged, partial, added, deleted, binary, synthesized? }],
@@ -149,6 +150,23 @@ and the rest by name. It travels with the status rather than behind its own acti
 so the menu cannot disagree with the header it hangs under, and an empty array is
 not an error — a repository with no commits has no branches to list.
 
+`remoteBranches` is the second section of that menu: the remote-tracking branches
+that have **no local counterpart**. The filter is the point, not an optimization —
+a remote branch whose bare name is already a local branch is not offered, because
+the useful action there is switching to the local one (which may be ahead, behind
+or diverged), and a second row with the same name would have to explain which of
+the two it meant. Pressing one row is one command, `checkout` with `remoteRef`, so
+the duplicate never has a chance to exist.
+
+Two things that are **not** branches are excluded from it. `origin/HEAD` is a
+symbolic ref that both `git branch -r` and `for-each-ref refs/remotes` print under
+the short name `origin` — with no slash — so it is filtered by `%(symref)` being
+non-empty rather than by its name; offering it would produce a row named `origin`
+whose press fails with "not a commit and a branch cannot be used". And a remote
+whose name contains a slash (`git remote add team/fork …` is legal) is matched as a
+prefix longest-first, so `team/fork/main` is remote `team/fork` + branch `main`
+rather than remote `team` + branch `fork/main`.
+
 **`primary` is GitHub Desktop's precedence**, and the order is load-bearing:
 `pull` (behind > 0) beats `push` (ahead > 0) beats `publish` (no upstream, but a
 remote) beats `fetch`. Being behind is the state in which a push is *going to be
@@ -183,11 +201,32 @@ same advice.
 pathspec, so a branch whose name also names a file is an ambiguity git resolves in
 favour of the branch and warns about. `switch` only ever means "change branch".
 
-The whole feature is the list, the switch, and `create: true` cutting a new branch
-from the current HEAD. Deliberately absent: deleting, renaming, remote-tracking
-branches, upstream configuration, and any commit picker. Everything git refuses —
-a dirty file the switch would overwrite, a taken name — is classified rather than
-predicted, so the panel never pre-checks in one place and runs in another.
+Three shapes, one command family:
+
+| payload | command | meaning |
+|---|---|---|
+| `{ name }` | `git switch <name>` | switch to an existing local branch |
+| `{ name, create: true }` | `git switch -c <name>` | cut a new branch from the current HEAD |
+| `{ name, remoteRef }` | `git switch -c <name> --track <remoteRef>` | bring a remote branch down and track it |
+
+The third is "pull a branch down", and it is deliberately **one** command: creating
+the local branch and setting its upstream cannot then disagree. `remoteRef` is the
+full remote-tracking spelling (`origin/feature/x`), which is what `--track` takes
+and the only spelling that cannot be confused with a local branch; the local branch
+is created under the branch part alone, which is why `listRemoteBranches` filters by
+that same name.
+
+A `remoteRef` that is malformed is a `E_BAD_REQUEST` before git runs — it can only
+come from a client that invented it. One that is well-formed but no longer exists
+(a menu read a moment ago, a branch deleted since, a `fetch --prune` that already
+dropped the tracking ref) is also `E_BAD_REQUEST`, with a sentence saying to
+refresh: that is ordinary staleness, not an internal failure.
+
+Deliberately absent: deleting, renaming, remote-tracking branches *that already
+have* a local one, upstream configuration after the fact, and any commit picker.
+Everything git refuses — a dirty file the switch would overwrite, a taken name — is
+classified rather than predicted, so the panel never pre-checks in one place and
+runs in another.
 
 Names are validated by `branchNameProblem` for the shapes whose *git* error is
 unreadable (empty, leading `-`, `..`, the characters refs forbid, a trailing `/`
@@ -690,7 +729,7 @@ this package on the next upgrade.
 | the route carrier, single registration under a hostile service order, error classification | `test/index.test.mjs` |
 | every registration identity, the wire literals, the dictionaries, and the hook-free components' rendered trees | `test/client.test.mjs` |
 | that every registered seat **renders** — the bodies, hidden states, and no-session states | `test/seats.test.mjs` |
-| the whole host stack against **real git**, mutation by mutation | `test/e2e.mjs`, 397 assertions over 26 sections that build their own fixtures (S24 starts a real child for the open-with menu; S25 builds a bare remote to pull from; S26 switches and cuts branches) |
+| the whole host stack against **real git**, mutation by mutation | `test/e2e.mjs`, 420 assertions over 27 sections that build their own fixtures (S24 starts a real child for the open-with menu; S25 builds a bare remote to pull from; S26 switches and cuts branches; S27 pushes a branch that exists only on the remote and brings it back down) |
 | the manifest, the patch layer, the tarball's contents, the two copies of the wire contract, the dictionaries, the workflow | `test/check.mjs` |
 | that the client bundle would not abort the Host boot | `scripts/check-client-bundle.mjs` |
 
@@ -773,8 +812,10 @@ The e2e suite is deliberately hostile about §4, in both directions:
 - Push, Pull and Fetch always act on a single remote. There is no history list and
   no stash — that was the agreed scope.
 - Branch switching is the lite half only: list the local branches, switch to one,
-  and cut a new one from the current HEAD. No delete, no rename, no remote-tracking
-  branches in the menu, no upstream configuration, no commit picker for the base.
+  cut a new one from the current HEAD, and bring a remote branch down as a local
+  branch that tracks it. No delete, no rename, no upstream reconfiguration, no
+  commit picker for the base, and a remote branch that already has a local
+  counterpart is not offered (see §2).
 - A pull never merges and never rebases. A diverged branch is refused with
   `E_PULL_DIVERGED` and has to be dealt with in a terminal; the alternative — a
   merge commit appearing under the user's ticks — was judged worse than the extra
