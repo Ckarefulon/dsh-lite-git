@@ -566,6 +566,8 @@ test('the header says so, with a spinner, while push or fetch is running', () =>
   for (const [busy, sentence] of [
     ['fetch', '正在Fetch…'],
     ['push', '正在Push…'],
+    ['pull', '正在Pull…'],
+    ['checkout', '正在切换分支…'],
     ['commit', '正在Commit…'],
   ]) {
     const tree = render(busy)
@@ -589,7 +591,7 @@ test('the header says so, with a spinner, while push or fetch is running', () =>
   // Both languages can say every busy sentence, and none of them is the raw key:
   // a missing one would render as `doing.fetch` in the user's tooltip.
   const { busyLabel } = bundle.internals
-  for (const kind of ['fetch', 'push', 'commit', 'discard', 'stage', 'bind', 'script', 'refresh']) {
+  for (const kind of ['fetch', 'push', 'pull', 'checkout', 'commit', 'discard', 'stage', 'bind', 'script', 'refresh']) {
     for (const [label, dict] of [['zh', ZH], ['en', EN]]) {
       const text = busyLabel(kind, translate(dict))
       assert.notEqual(text, '', `${label} has a sentence for ${kind}`)
@@ -779,4 +781,121 @@ test('the diff tab hands the file to a program, and the menu offers the ones the
   const trash = render({ source: 'trash', id: 'entry-1' })
   assert.equal(findAttr(trash, 'data-lite-git-open'), null, 'no open button for a trash entry')
   assert.equal(findAttr(trash, 'data-lite-git-openmenu'), null, 'and no menu toggle either')
+})
+
+test('the branch name opens a menu of local branches, and can cut a new one', () => {
+  const bundle = loadBundle()
+  const { ctx, seats } = createCtx()
+  bundle.apply(ctx)
+
+  const body = seats.find((seat) => seat.name === 'sidebar.right.pane.tab' && seat.key === 'dsh-lite-git/git')
+  const props = bodyProps(ctx)
+  const { ZH, interpolate } = bundle.internals
+  const t = (key, params) => interpolate(Object.prototype.hasOwnProperty.call(ZH, key) ? ZH[key] : key, params)
+
+  // The shape the host sends: current first, the rest by name, each with the
+  // upstream it tracks (or none).
+  const branches = [
+    { name: 'main', current: true, upstream: 'origin/main', oid: 'aaaaaaa', at: null },
+    { name: 'feature/x', current: false, upstream: null, oid: 'bbbbbbb', at: null },
+  ]
+
+  const status = (list) => ({
+    ok: true,
+    repoRoot: 'C:/repo',
+    repoName: 'repo',
+    branch: { head: 'main', detached: false, ahead: 0, behind: 2, upstream: 'origin/main' },
+    branches: list,
+    head: { oid: 'a'.repeat(40), short: 'aaaaaaa', subject: 'init' },
+    remotes: ['origin'],
+    lastFetchAt: null,
+    autoFetchMs: 0,
+    summaryScript: '',
+    prefs: { trashHardDelete: false, trashShowAllRepos: false, openWith: '' },
+    files: [],
+    counts: { files: 0, staged: 0, partial: 0, conflicted: 0, additions: 0, deletions: 0 },
+    primary: 'pull',
+    workspacePath: 'C:/repo',
+    workspaceIsRepoRoot: true,
+  })
+
+  const find = (node, predicate) => {
+    if (node === null || node === undefined || typeof node !== 'object') return null
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const hit = find(child, predicate)
+        if (hit !== null) return hit
+      }
+      return null
+    }
+    if (predicate(node)) return node
+    for (const child of node.children ?? []) {
+      const hit = find(child, predicate)
+      if (hit !== null) return hit
+    }
+    return null
+  }
+  const attr = (node, name) => node?.props?.[name] ?? node?.props?.attrs?.[name]
+  const findAll = (node, predicate, out = []) => {
+    if (node === null || node === undefined || typeof node !== 'object') return out
+    if (Array.isArray(node)) {
+      for (const child of node) findAll(child, predicate, out)
+      return out
+    }
+    if (predicate(node)) out.push(node)
+    for (const child of node.children ?? []) findAll(child, predicate, out)
+    return out
+  }
+
+  // GitBody's `useState` order: state, phase, error, notice, busy, excluded,
+  // summary, description, descriptionOpen, pending, pathInput, scanning,
+  // scriptOpen, scriptDraft, scriptSaved, branchesOpen, branchDraft.
+  const render = (list, open) => {
+    bundle.seed([status(list), 'ready', null, null, null, new Set(), '', '', false, null, '', false, false, '', '', open, ''])
+    return bundle.renderChecked('GitBody', body.component, { ...props, t })
+  }
+
+  // Behind by two: the context button says Pull, and that is the whole fix.
+  const closed = render(branches, false)
+  const context = find(closed, (node) => attr(node, 'data-lite-git-context') !== undefined)
+  assert.equal(attr(context, 'data-lite-git-context'), 'pull', 'a behind branch offers Pull')
+  assert.equal(context.props.label, 'Pull')
+
+  // The branch name is the menu's button, and the menu is not open yet.
+  const toggle = find(closed, (node) => attr(node, 'data-lite-git-branchmenu') !== undefined)
+  assert.ok(toggle !== null, 'the branch name is a button')
+  assert.equal(attr(toggle, 'data-lite-git-branchmenu'), 'closed')
+  assert.equal(find(closed, (node) => attr(node, 'data-lite-git-branches') !== undefined), null, 'and the menu is closed')
+  assert.equal(toggle.props['aria-expanded'], 'false')
+
+  // Open: one row per local branch, current first, the current one marked and
+  // inert (there is nowhere to switch to), the other one pressable.
+  const open = render(branches, true)
+  assert.equal(attr(find(open, (node) => attr(node, 'data-lite-git-branchmenu') !== undefined), 'data-lite-git-branchmenu'), 'open')
+  const rows = findAll(open, (node) => attr(node, 'data-lite-git-branch') !== undefined)
+  assert.deepEqual(rows.map((row) => attr(row, 'data-lite-git-branch')), ['main', 'feature/x'])
+  assert.deepEqual(rows.map((row) => row.props['aria-checked']), ['true', 'false'])
+  assert.deepEqual(rows.map((row) => row.props.disabled), [true, false], 'the current branch is marked, not switchable')
+
+  // New branch: an input and a button, and the button is inert until a name is
+  // typed — a press that cannot work should not be offered.
+  const input = find(open, (node) => attr(node, 'data-lite-git-newbranch') !== undefined)
+  assert.ok(input !== null, 'the menu carries a name field')
+  assert.equal(input.props.value, '')
+  assert.equal(find(open, (node) => attr(node, 'data-lite-git-createbranch') !== undefined).props.disabled, true)
+
+  // With a name typed, the button becomes pressable — and it is the *create*
+  // call, which is what sends `create: true` to the host.
+  bundle.seed([status(branches), 'ready', null, null, null, new Set(), '', '', false, null, '', false, false, '', '', true, 'feature/y'])
+  const typed = bundle.renderChecked('GitBody', body.component, { ...props, t })
+  const create = find(typed, (node) => attr(node, 'data-lite-git-createbranch') !== undefined)
+  assert.equal(create.props.disabled, false)
+  assert.equal(find(typed, (node) => attr(node, 'data-lite-git-newbranch') !== undefined).props.value, 'feature/y')
+
+  // A repository with no commits has no branches: the menu says so rather than
+  // rendering an empty box.
+  const empty = render([], true)
+  const rows0 = findAll(empty, (node) => attr(node, 'data-lite-git-branch') !== undefined)
+  assert.equal(rows0.length, 0)
+  assert.ok(find(empty, (node) => node.props?.className === 'lite-git-menuHint') !== null, 'and explains the empty list')
 })

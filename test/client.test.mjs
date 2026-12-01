@@ -627,11 +627,14 @@ describe('pure helpers', () => {
   it('label the context button from the branch, the way GitHub Desktop does', () => {
     assert.equal(internals.contextLabelKey({ primary: 'push' }), 'action.push')
     assert.equal(internals.contextLabelKey({ primary: 'publish' }), 'action.publish')
+    assert.equal(internals.contextLabelKey({ primary: 'pull' }), 'action.pull')
     assert.equal(internals.contextLabelKey({ primary: 'fetch' }), 'action.fetch')
     assert.equal(internals.contextLabelKey(null), 'action.fetch')
     assert.equal(internals.contextAction({ primary: 'push' }), 'push')
     assert.equal(internals.contextAction({ primary: 'publish' }), 'fetch', 'publishing is a push, but with no upstream it is not')
+    assert.equal(internals.contextAction({ primary: 'pull' }), 'pull', 'behind means Pull, not the push that would be refused')
     assert.equal(internals.contextAction({ primary: 'fetch' }), 'fetch')
+    assert.equal(internals.contextAction(null), 'fetch')
   })
 
   it('name a program in the open-with menu', () => {

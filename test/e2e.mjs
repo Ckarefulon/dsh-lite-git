@@ -1075,7 +1075,11 @@ async function main() {
     // the whole point of fetching before pushing, and worth pinning down: without
     // it this read 0 and the panel would have offered a push that cannot succeed.
     eq('the branch is one ahead and one behind, already known', [ahead.body.branch.ahead, ahead.body.branch.behind], [1, 1])
-    eq('so the button offers a push', ahead.body.primary, 'push')
+    // Ahead *and* behind: GitHub Desktop's precedence, and this panel's — Pull
+    // outranks Push, because a push from a behind branch is refused (see the
+    // rejection above). Offering Push here would offer the one action already
+    // known to fail, and Pull leaves the local commit alone.
+    eq('so the button offers a pull, not the push that would be refused', ahead.body.primary, 'pull')
 
     const refreshed = await harness.call(ACTIONS.FETCH, { sessionId: SESSION })
     eq('fetch is ok', refreshed.body.ok, true)
@@ -1607,6 +1611,175 @@ async function main() {
     })
     const unstartable = await broken.call(ACTIONS.OPEN_FILE, { sessionId: SESSION, path: 'a.txt', opener: 'custom:0' })
     ok('a program that cannot be started says so', unstartable.body.ok === false && unstartable.body.error.code === ERROR_CODES.NO_OPENER, unstartable.body)
+  }
+
+  // ------------------------------------------------------------------ S25: pull
+  //
+  // The verb the panel was missing: a fetch moves `origin/main` and leaves the
+  // working tree alone, so before this there was no way to catch up from the
+  // button. The interesting cases are the ones a fast-forward cannot do, because
+  // those are where a panel that quietly merged would be worse than one that says
+  // no.
+
+  section('S25 pull brings the upstream in, fast-forward only')
+  {
+    const workspace = join(scratch, 'pull-repo')
+    const remote = join(scratch, 'pull-origin.git')
+    await mkdir(remote, { recursive: true })
+    await git(remote, ['init', '-q', '--bare', '-b', 'main'])
+    await initRepo(workspace)
+    await put(join(workspace, 'a.txt'), 'one\n')
+    await commitAll(workspace, 'init')
+    await git(workspace, ['remote', 'add', 'origin', remote])
+    await git(workspace, ['push', '-q', '-u', 'origin', 'main'])
+
+    const harness = createHarness({ workspacePath: workspace, stateDir: join(scratch, 'state-25') })
+
+    // With nothing new on either side the button fetches: there is neither
+    // something to send nor something to bring in.
+    const level = await harness.call(ACTIONS.STATUS, { sessionId: SESSION })
+    eq('a level branch offers a fetch', level.body.primary, 'fetch')
+
+    // Someone else pushes. Now the branch is behind, and the button has to be
+    // Pull — a push from here is refused, so offering it would be offering the
+    // known failure.
+    const other = join(scratch, 'pull-other')
+    await git(scratch, ['clone', '-q', remote, other])
+    await git(other, ['config', 'user.email', 'other@example.invalid'])
+    await git(other, ['config', 'user.name', 'Other'])
+    await put(join(other, 'b.txt'), 'from the other clone\n')
+    await commitAll(other, 'other adds b')
+    await git(other, ['push', '-q', 'origin', 'main'])
+
+    const behind = await harness.call(ACTIONS.FETCH, { sessionId: SESSION })
+    ok('after a fetch the branch is known to be behind', behind.body.branch.behind >= 1, behind.body.branch)
+    eq('and the button offers a pull', behind.body.primary, 'pull')
+
+    const pulled = await harness.call(ACTIONS.PULL, { sessionId: SESSION })
+    eq('pull is ok', pulled.body.ok, true)
+    eq('it reports the verb it performed', pulled.body.action, 'pull')
+    eq('it says how many commits arrived', pulled.body.outcome.behind, 1)
+    eq('and how many files they touched', pulled.body.outcome.changed, 1)
+    ok('it names the upstream it pulled from', typeof pulled.body.outcome.upstream === 'string', pulled.body.outcome)
+    eq('the branch is level with its upstream again', [pulled.body.branch.ahead, pulled.body.branch.behind], [0, 0])
+    eq('so the button fetches once more', pulled.body.primary, 'fetch')
+
+    // The file really is on disk: this is the whole point of a pull, and the one
+    // claim a status payload cannot make on its own.
+    const arrived = await readFile(join(workspace, 'b.txt'), 'utf8').catch(() => '')
+    eq('the file the other clone added is in the working tree', arrived, 'from the other clone\n')
+
+    // A pull that needs a merge is refused rather than merged. The panel's model
+    // is that the user's ticks describe the next commit, and a merge commit
+    // appearing under them would silently change what they are looking at.
+    await put(join(workspace, 'a.txt'), 'local side\n')
+    await commitAll(workspace, 'local wins')
+    await put(join(other, 'a.txt'), 'remote side\n')
+    await commitAll(other, 'remote wins')
+    await git(other, ['push', '-q', 'origin', 'main'])
+    await harness.call(ACTIONS.FETCH, { sessionId: SESSION })
+
+    const diverged = await harness.call(ACTIONS.PULL, { sessionId: SESSION })
+    eq('a diverged pull is refused', diverged.body.ok, false)
+    eq('with its own code, not a generic failure', diverged.body.error.code, ERROR_CODES.PULL_DIVERGED)
+    ok('and a sentence that says what to do', /merge|rebase/.test(diverged.body.error.message), diverged.body.error.message)
+    // Refused *before* anything moved: no merge commit, no half-applied tree.
+    const stillDiverged = await harness.call(ACTIONS.STATUS, { sessionId: SESSION })
+    eq('nothing was merged behind the user', stillDiverged.body.branch.behind, 1)
+    eq('and the local commit is still the only one ahead', stillDiverged.body.branch.ahead, 1)
+
+    // Uncommitted work that a pull would overwrite is git's own refusal, and it
+    // must read as "deal with these files", not as an unexplained failure.
+    const dirty = await freshRepo('pull-dirty')
+    await git(dirty, ['remote', 'add', 'origin', remote])
+    await git(dirty, ['fetch', '-q', 'origin'])
+    await git(dirty, ['reset', '-q', '--hard', 'origin/main'])
+    await git(dirty, ['branch', '--set-upstream-to=origin/main', 'main'])
+    await put(join(dirty, 'b.txt'), 'uncommitted local edit\n')
+    await put(join(other, 'b.txt'), 'remote edit\n')
+    await commitAll(other, 'remote edits b')
+    await git(other, ['push', '-q', 'origin', 'main'])
+    const dirtyHarness = createHarness({ workspacePath: dirty, stateDir: join(scratch, 'state-25b') })
+    await dirtyHarness.call(ACTIONS.FETCH, { sessionId: SESSION })
+    const refused = await dirtyHarness.call(ACTIONS.PULL, { sessionId: SESSION })
+    eq('a pull over a dirty file is refused', refused.body.ok, false)
+    eq('as a conflict, because nothing was attempted', refused.body.error.code, ERROR_CODES.CONFLICT)
+
+    // No upstream is its own answer: there is nothing to pull from.
+    const lonely = await freshRepo('pull-no-upstream')
+    const lonelyHarness = createHarness({ workspacePath: lonely, stateDir: join(scratch, 'state-25c') })
+    await lonelyHarness.expectFailure(ACTIONS.PULL, { sessionId: SESSION }, ERROR_CODES.NO_UPSTREAM)
+  }
+
+  // ------------------------------------------------------ S26: branch switching
+  //
+  // The lite half of branch management: list the local branches, switch to one,
+  // or create one from the current HEAD. Everything else — delete, rename,
+  // remote branches, upstream configuration — is deliberately absent.
+
+  section('S26 the branch menu lists local branches, switches, and cuts a new one')
+  {
+    const workspace = await freshRepo('branch-repo')
+    const harness = createHarness({ workspacePath: workspace, stateDir: join(scratch, 'state-26') })
+
+    const first = await harness.call(ACTIONS.STATUS, { sessionId: SESSION })
+    eq('the status carries the branch list', Array.isArray(first.body.branches), true)
+    eq('a fresh repository has exactly its one branch', first.body.branches.map((row) => row.name), ['main'])
+    eq('and it is marked as the current one', first.body.branches[0].current, true)
+    eq('with no upstream yet', first.body.branches[0].upstream, null)
+    ok('and the commit each branch points at', typeof first.body.branches[0].oid === 'string', first.body.branches[0])
+
+    // Creating a branch: cut from whatever is checked out now, and switched to.
+    const created = await harness.call(ACTIONS.CHECKOUT, { sessionId: SESSION, name: 'feature/x', create: true })
+    eq('creating a branch is ok', created.body.ok, true)
+    eq('it says it created one', created.body.checkout.created, true)
+    eq('and the checkout really moved', created.body.branch.head, 'feature/x')
+    eq(
+      'both branches are listed, current first',
+      created.body.branches.map((row) => `${row.name}${row.current ? '*' : ''}`),
+      ['feature/x*', 'main'],
+    )
+
+    // A commit made on the new branch does not appear on the old one, which is
+    // what makes the switch meaningful rather than cosmetic.
+    await put(join(workspace, 'only-on-feature.txt'), 'here\n')
+    await harness.call(ACTIONS.COMMIT, { sessionId: SESSION, summary: 'feature work', paths: ['only-on-feature.txt'] })
+
+    const switched = await harness.call(ACTIONS.CHECKOUT, { sessionId: SESSION, name: 'main' })
+    eq('switching back is ok', switched.body.ok, true)
+    eq('it did not create anything', switched.body.checkout.created, false)
+    eq('the header names the branch we switched to', switched.body.branch.head, 'main')
+    eq(
+      'and the file made on the other branch is gone from the tree',
+      await readFile(join(workspace, 'only-on-feature.txt'), 'utf8').catch(() => 'missing'),
+      'missing',
+    )
+    eq('the working tree is clean at the new branch', switched.body.files.length, 0)
+
+    // A name that is taken is refused with the code that says "pick another",
+    // rather than git's "already exists" pasted into the banner.
+    await harness.expectFailure(ACTIONS.CHECKOUT, { sessionId: SESSION, name: 'main', create: true }, ERROR_CODES.BAD_BRANCH)
+    for (const [name, why] of [
+      ['', 'empty'],
+      ['-x', 'leading dash, which git reads as an option'],
+      ['a b', 'a space'],
+      ['a..b', 'a double dot'],
+    ]) {
+      await harness.expectFailure(ACTIONS.CHECKOUT, { sessionId: SESSION, name, create: true }, ERROR_CODES.BAD_BRANCH)
+      ok(`  -> ${why} is refused before git runs`, true)
+    }
+
+    // Uncommitted work that a switch would overwrite is refused, with the
+    // sentence about committing or discarding first — nothing half-switched, and
+    // the branch stays where it was.
+    await put(join(workspace, 'a.txt'), 'dirty on main\n')
+    await put(join(workspace, 'only-on-feature.txt'), 'conflicting content\n')
+    const blocked = await harness.call(ACTIONS.CHECKOUT, { sessionId: SESSION, name: 'feature/x' })
+    eq('a switch that would overwrite a dirty file is refused', blocked.body.ok, false)
+    eq('as a conflict', blocked.body.error.code, ERROR_CODES.CONFLICT)
+    const stillHere = await harness.call(ACTIONS.STATUS, { sessionId: SESSION })
+    eq('and the branch did not move', stillHere.body.branch.head, 'main')
+    ok('the dirty file is still there, untouched', stillHere.body.files.some((file) => file.path === 'a.txt'), stillHere.body.files)
   }
 
   console.log('')

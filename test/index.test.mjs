@@ -274,6 +274,7 @@ describe('the action surface', () => {
     // lists, and this asserts the list itself has not grown a hole.
     assert.deepEqual(Object.values(ACTIONS).sort(), [
       'bind',
+      'checkout',
       'commit',
       'commitAndPush',
       'discard',
@@ -283,6 +284,7 @@ describe('the action surface', () => {
       'openFile',
       'openers',
       'prefs',
+      'pull',
       'push',
       'repos',
       'runScript',
