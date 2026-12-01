@@ -1,7 +1,7 @@
 {
   "name": "dsh-lite-git",
-  "version": "0.7.11",
-  "description": "A GitHub Desktop-style Git panel for DSH: changed files, tick-to-stage, Summary + Description, Commit and Commit and Push, discard-to-trash, and diff preview, in the built-in right sidebar.",
+  "version": "0.8.0",
+  "description": "A GitHub Desktop-style Git panel for DSH: changed files, tick-to-stage, Summary + Description, Commit and Commit and Push, one Pull/Push/Fetch context button, a branch menu that switches and cuts, discard-to-trash, and diff preview, in the built-in right sidebar.",
   "type": "module",
   "license": "MIT",
   "author": "Ckarefulon",
@@ -68,7 +68,7 @@
   },
   "meta": {
     "title": "Git 栏（轻量）",
-    "description": "GitHub Desktop 风格的 Git 面板：变更文件、勾选提交、舍弃进回收站、Commit and Push、diff 预览。"
+    "description": "GitHub Desktop 风格的 Git 面板：变更文件、勾选提交、舍弃进回收站、Commit and Push、Pull/Push/Fetch 上下文按钮、切分支与新建分支、diff 预览。"
   },
   "dsh": {
     "engines": {

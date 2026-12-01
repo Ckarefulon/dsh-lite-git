@@ -2,7 +2,7 @@
 
 **A GitHub Desktop-style Git panel for DSH**, living in DSH's **built-in right sidebar** — beside Files, Document and Chat.
 
-Changed files, ticks that say what goes into the next commit, a Summary plus a collapsible Description, Commit and Commit and Push, one context button that is Push or Fetch depending on the branch, a discard that archives into the plugin's own trash, and a diff preview — all in that column.
+Changed files, ticks that say what goes into the next commit, a Summary plus a collapsible Description, Commit and Commit and Push, one context button that is Pull, Push or Fetch depending on the branch, a discard that archives into the plugin's own trash, and a diff preview — all in that column.
 
 > 中文：[README.md](./README.md)
 
@@ -31,7 +31,10 @@ The column is narrow (300px minimum, and a narrow viewport makes it full-screen)
 | Summary / Description | Summary is one always-visible line; the triangle at its right reveals Description |
 | Commit | Commits the ticked files; it never runs `git add` |
 | Commit and Push | Commits, then pushes. **A failed push never claims the commit failed**: the commit happened, and the panel says "committed `abc1234`, but the push failed" |
-| Context button | **Push** when local commits are unpushed, **Publish** when the branch has no upstream, **Fetch** otherwise |
+| Context button | **Pull** when behind the remote, **Push** when there are local commits to send, **Publish** when there is no upstream yet, otherwise **Fetch**. **Behind outranks ahead**: a push from there is going to be refused, so the button offers the way out |
+| Pull | One git pull --ff-only --no-rebase: fast-forwards the current branch to its upstream. **Never merges, never rebases** — a merge commit appearing under your ticks changes what the list you are looking at means. A diverged branch is refused, with a sentence saying to deal with it in a terminal |
+| Switch branch | The branch name in the header *is* the button. It opens the **local branch list** (current one first and ticked); pressing one switches. The field at the bottom **cuts a new branch** from the current HEAD and switches to it. git switch, not checkout — the latter also reads a same-named file as a pathspec |
+| Switching while dirty | When a switch would overwrite uncommitted work, git refuses, the panel says to commit or discard first, and the branch does not move |
 | Fetch before push | A push runs `git fetch --prune` first, then pushes. **Being behind refuses the push** and says by how many — git never merges on a push, so it would be rejected either way, and knowing before the attempt beats being told after. A failed fetch does not block the push |
 | Automatic fetch | GitHub Desktop's rhythm while the panel is visible and the repository has a remote: an hour by default, each tick re-asking whether to run, the next scheduled from the *completion* of the last, with a random skew so panels do not sync up. The pace is `autoFetchMs` (`0` to disable), and "was it fetched recently" is answered by `FETCH_HEAD`'s mtime — so a fetch in a terminal counts too |
 | Panel regains focus | **Every time the panel is looked at again** the file list is re-read and the script fills the Summary: **opening the panel**, switching back to this tab, clicking into the panel from the conversation, returning to the DSH window, or coming back to the browser tab. A Summary you typed is never replaced — only an empty one, or one that still holds what the script itself wrote, is filled |
@@ -95,8 +98,8 @@ right column, guide page
 └──────────────────────────────────┘
         ↓
 ┌──────────────────────────────────┐
-│ dsh-lite-git  main   ↑1 ↓0    │  ← repository / branch / ahead·behind
-│              [Push] [↻] [🗄] [🔗]  │  ← context button, refresh, trash, unbind
+│ dsh-lite-git  main˅  ↑0 ↓2   │  ← repository / branch (opens the branch menu) / ahead·behind
+│              [Pull] [↻] [🗄] [🔗]  │  ← context button, refresh, trash, unbind
 │ Changes  5 files · 2 ticked [Discard all] │
 │ ☑ M  a.txt                  +3 −1 ↩│  ← click = tick; double-click = diff; ↩ = discard
 │ ☑ M  src/big.ts            +12 −4 ↩│
@@ -134,9 +137,9 @@ right column, guide page
   so the press would report success and change nothing. The tooltip says as much. It stays live when the
   workspace is somewhere else — a subdirectory of a repository, or a plain folder bound to one by hand.
 
-### While a push or a fetch is running
+### While a push, a pull or a fetch is running
 
-Push, fetch and commit are network round trips that can take tens of seconds. While one is in flight the
+Push, pull, fetch and commit are network round trips that can take tens of seconds. While one is in flight the
 context button in the header **turns into a spinner in place**, with a sentence beside it ("Pushing…"),
 the last-fetch line yields its room, and refresh and trash are disabled. Whatever happens — success or
 failure — the header goes back to normal afterwards. Ticking a file does *not* do this, because it sends no

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Git 栏（轻量）",
-    "description": "GitHub Desktop 风格的 Git 面板：变更文件、勾选提交、舍弃进回收站、Commit and Push、diff 预览。"
+    "description": "GitHub Desktop 风格的 Git 面板：变更文件、勾选提交、舍弃进回收站、Commit and Push、Pull/Push/Fetch 上下文按钮、切分支与新建分支、diff 预览。"
   }
 }

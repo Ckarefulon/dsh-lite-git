@@ -79,6 +79,8 @@ the host sends is already user-facing (Chinese), and the browser half localises
 | `commitAndPush` | same | `{ commit, push: { ok, ... } , ...status }` |
 | `push` | `sessionId` | `{ action: 'push', outcome, ...status }` |
 | `fetch` | `sessionId` | `{ action: 'fetch', outcome, ...status }` |
+| `pull` | `sessionId` | `{ action: 'pull', outcome: { upstream, behind, changed, output, branch }, ...status }` |
+| `checkout` | `sessionId`, `name`, `create?` | `{ checkout: { name, created, branch }, ...status }` |
 | `discard` | `sessionId`, `paths: string[] \| null`, `hardDelete` | `{ discard, ...status }` |
 | `fileDiff` | `sessionId`, `path` | `{ diff }` |
 | `trashList` | `sessionId`, `all?` | `{ entries, total, showAll, repoRoot }` |
@@ -110,11 +112,12 @@ excluded into the commit.
   workspaceIsRepoRoot: boolean,
   repoRoot, repoName, head: { oid, short, subject },
   branch: { oid, head, upstream, ahead, behind, detached, unborn },
+  branches: [{ name, current, upstream, oid, at }],
   remotes: string[],
   files: [{ path, origPath?, index, worktree, kind, untracked, conflicted,
             staged, partial, added, deleted, binary, synthesized? }],
   counts: { files, staged, partial, conflicted, additions, deletions },
-  primary: 'push' | 'publish' | 'fetch',
+  primary: 'push' | 'publish' | 'pull' | 'fetch',
   prefs: { trashHardDelete, trashShowAllRepos, openWith },
   summaryScript
 }
@@ -141,14 +144,62 @@ like any other. Nothing in the client reads these two fields to decide a tick.
 `summaryScript` plugin setting, and `''` when neither exists. There is no built-in
 starting script: the panel shows exactly this value, so `''` is an empty editor.
 
+`branches` is the branch menu's contents, local branches only, current one first
+and the rest by name. It travels with the status rather than behind its own action
+so the menu cannot disagree with the header it hangs under, and an empty array is
+not an error — a repository with no commits has no branches to list.
+
+**`primary` is GitHub Desktop's precedence**, and the order is load-bearing:
+`pull` (behind > 0) beats `push` (ahead > 0) beats `publish` (no upstream, but a
+remote) beats `fetch`. Being behind is the state in which a push is *going to be
+refused* — `push` deliberately fetches first and then refuses — so offering Push
+there would offer the one action already known to fail. Pull leaves local commits
+alone, which is why it also wins when the branch is ahead *and* behind.
+
 `head` is the commit a discarded diff would be taken *against*, which is why the
 trash can say "against `a1b2c3d` *init*" and mean it.
+
+### Pull, and why it does not merge
+
+`pull` runs `git pull --ff-only --no-rebase`. Both flags are the feature, not
+caution:
+
+- **`--ff-only`** because a merge commit appearing under the user between ticking
+  files and pressing Commit would silently change what the list they are looking
+  at means. GitHub Desktop merges; this panel does not, and says so instead
+  (`E_PULL_DIVERGED`) with the two ways out.
+- **`--no-rebase`** because `--ff-only` cannot rebase anyway, but a user with
+  `pull.rebase=true` should not have their local commits rewritten behind a small
+  button even in a state where the flag would be reachable.
+
+A pull over a dirty working tree is refused by git before anything happens, and
+lands on `E_CONFLICT` through `classifyGitFailure`'s existing "would be overwritten
+by merge" rule — one sentence for one situation, rather than a second code for the
+same advice.
+
+### Branch switching, and how little of it there is
+
+`checkout` runs `git switch`, never `git checkout`: `checkout` also takes a
+pathspec, so a branch whose name also names a file is an ambiguity git resolves in
+favour of the branch and warns about. `switch` only ever means "change branch".
+
+The whole feature is the list, the switch, and `create: true` cutting a new branch
+from the current HEAD. Deliberately absent: deleting, renaming, remote-tracking
+branches, upstream configuration, and any commit picker. Everything git refuses —
+a dirty file the switch would overwrite, a taken name — is classified rather than
+predicted, so the panel never pre-checks in one place and runs in another.
+
+Names are validated by `branchNameProblem` for the shapes whose *git* error is
+unreadable (empty, leading `-`, `..`, the characters refs forbid, a trailing `/`
+or `.`); everything else is git's call and its refusal comes back as
+`E_BAD_BRANCH`.
 
 ### Failure codes
 
 `E_BAD_REQUEST` · `E_UNKNOWN_ACTION` · `E_NO_WORKSPACE` · `E_NO_REPO` ·
 `E_NO_GIT` · `E_EMPTY_SUMMARY` · `E_NOTHING_STAGED` · `E_CONFLICT` ·
 `E_GIT_FAILED` · `E_NO_REMOTE` · `E_NO_UPSTREAM` · `E_AUTH` · `E_PUSH_REJECTED` ·
+`E_PULL_DIVERGED` · `E_BAD_BRANCH` ·
 `E_TRASH_NOT_FOUND` · `E_TRASH_NOT_RESTORABLE` · `E_NO_FILE` · `E_NO_OPENER` ·
 `E_INTERNAL`.
 
@@ -639,7 +690,7 @@ this package on the next upgrade.
 | the route carrier, single registration under a hostile service order, error classification | `test/index.test.mjs` |
 | every registration identity, the wire literals, the dictionaries, and the hook-free components' rendered trees | `test/client.test.mjs` |
 | that every registered seat **renders** — the bodies, hidden states, and no-session states | `test/seats.test.mjs` |
-| the whole host stack against **real git**, mutation by mutation | `test/e2e.mjs`, 325 assertions over 24 sections that build their own fixtures (S24 starts a real child for the open-with menu) |
+| the whole host stack against **real git**, mutation by mutation | `test/e2e.mjs`, 397 assertions over 26 sections that build their own fixtures (S24 starts a real child for the open-with menu; S25 builds a bare remote to pull from; S26 switches and cuts branches) |
 | the manifest, the patch layer, the tarball's contents, the two copies of the wire contract, the dictionaries, the workflow | `test/check.mjs` |
 | that the client bundle would not abort the Host boot | `scripts/check-client-bundle.mjs` |
 
@@ -719,8 +770,15 @@ The e2e suite is deliberately hostile about §4, in both directions:
 
 - One repository per workspace, one workspace per binding. No submodules, no
   worktrees, no multiple remotes beyond "prefer `origin`, else the first".
-- Push and Fetch always act on a single remote. There is no branch switching, no
-  history list, and no stash — that was the agreed scope.
+- Push, Pull and Fetch always act on a single remote. There is no history list and
+  no stash — that was the agreed scope.
+- Branch switching is the lite half only: list the local branches, switch to one,
+  and cut a new one from the current HEAD. No delete, no rename, no remote-tracking
+  branches in the menu, no upstream configuration, no commit picker for the base.
+- A pull never merges and never rebases. A diverged branch is refused with
+  `E_PULL_DIVERGED` and has to be dealt with in a terminal; the alternative — a
+  merge commit appearing under the user's ticks — was judged worse than the extra
+  step.
 - `git fetch --prune` is what Fetch does, matching GitHub Desktop. It deletes
   remote-tracking refs whose branch the remote no longer has.
 - Commit hooks run. A hook that blocks or hangs is the user's own hook; the child
