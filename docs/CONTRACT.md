@@ -334,15 +334,15 @@ well, but the refusal does not trust that: it is a rule about what may be
 committed, not about what the panel happens to have drawn.
 
 **What a refresh does to the ticks.** Nothing. The list is re-read on open, on
-return, and when the refresh button is pressed — and when the repository has a
-remote, that press **fetches first** and reads the status from the answer. A
-status read never touches the network, so a refresh that only re-read it would
-show new local edits but never a branch someone else pushed, nor the commits that
-would turn the button into Pull; the remote-branch list would be frozen at the
-last background fetch. No remote at all is not a failure: it re-reads only. A
-failed fetch is reported in the banner and the local status is still re-read. The
-excluded set is not consulted for any decision about the repository nor changed
-by the payload that arrives:
+return, and when the refresh button is pressed. The header's refresh is a status
+read only — it never touches the network, so a press stays instant. The remote is
+refreshed **when the branch list is opened**: opening the menu fetches silently
+first (the answer replaces the status, so the menu re-renders in place with the
+branches as they are on the remote now), which is where a stale remote list is
+actually in front of the user. A repository with no remote has nothing to fetch
+from: opening is just opening. A failed fetch surfaces in the banner and the list
+still opens with what was known. The excluded set is not consulted for any
+decision about the repository nor changed by the payload that arrives:
 
 - a path that has just appeared is ticked, because "not excluded" is the default —
   no rule has to notice it;

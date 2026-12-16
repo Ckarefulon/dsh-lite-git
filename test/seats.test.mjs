@@ -1008,11 +1008,10 @@ test('the branch menu sits above its scrim, so its rows receive the pointer', ()
   assert.ok(menuZ > scrimZ, `the menu (z-index ${menuZ}) must stack above the scrim (z-index ${scrimZ})`)
 })
 
-test('refresh fetches from the remote when there is one, and only re-reads when there is not', async () => {
-  // The behaviour this pins: a refresh used to be a status read, and a status
-  // read never touches the network — so the remote-branch list and the behind
-  // count were frozen at whatever the last background fetch had seen. Now a
-  // refresh with a remote sends `fetch` first.
+test('refresh stays a status read, and opening the branch list is what fetches', async () => {
+  // The two are deliberately apart. The header's refresh is a local re-read that
+  // never waits on the network; the remote is refreshed when the branch list is
+  // opened, because that is where a stale remote list is in front of the user.
   const sent = []
   const answer = (body) => ({ status: 200, json: async () => body })
   const fetchStub = async (path, init) => {
@@ -1059,7 +1058,7 @@ test('refresh fetches from the remote when there is one, and only re-reads when 
     return null
   }
 
-  const triggerRefresh = async (remotes) => {
+  const render = (remotes, open = false) => {
     sent.length = 0
     const bundle = loadBundle([], { fetch: fetchStub })
     const { ctx, seats } = createCtx()
@@ -1067,22 +1066,33 @@ test('refresh fetches from the remote when there is one, and only re-reads when 
     const body = seats.find((seat) => seat.name === 'sidebar.right.pane.tab' && seat.key === 'dsh-lite-git/git')
     const { ZH, interpolate } = bundle.internals
     const t = (key, params) => interpolate(Object.prototype.hasOwnProperty.call(ZH, key) ? ZH[key] : key, params)
-
-    bundle.seed([withRemote(remotes), 'ready', null, null, null, new Set(), '', '', false, null, '', false, false, '', '', false, ''])
+    bundle.seed([withRemote(remotes), 'ready', null, null, null, new Set(), '', '', false, null, '', false, false, '', '', open, ''])
     const tree = bundle.renderChecked('GitBody', body.component, { ...bodyProps(ctx), t })
-    // The refresh button is an IconButton with the label `action.refresh`, and
-    // `refresh` is the only thing in the header that sends a fetch on a press.
-    const button = find(tree, (node) => node.props?.label === '刷新')
-    assert.ok(button !== null, 'the refresh button is rendered')
-    await button.props.onClick()
-    // `run` awaits rpc, which awaits the stub; a microtask turn lets it settle.
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    return [...sent]
+    return tree
   }
 
-  const withOrigin = await triggerRefresh(['origin'])
-  assert.deepEqual(withOrigin, ['fetch'], 'a repository with a remote fetches on refresh')
+  // The header refresh button: a status read only, with or without a remote.
+  for (const [label, remotes] of [['with a remote', ['origin']], ['with no remote', []]]) {
+    const tree = render(remotes)
+    const button = find(tree, (node) => node.props?.label === '刷新')
+    assert.ok(button !== null, `the refresh button is rendered (${label})`)
+    await button.props.onClick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.deepEqual([...sent], ['status'], `refresh only re-reads the status (${label})`)
+  }
 
-  const withoutRemote = await triggerRefresh([])
-  assert.deepEqual(withoutRemote, ['status'], 'a repository with no remote only re-reads the status')
+  // Opening the branch menu with a remote fetches.
+  const closedTree = render(['origin'], false)
+  const opener = find(closedTree, (node) => node.props?.attrs?.['data-lite-git-branchmenu'] !== undefined || node.props?.['data-lite-git-branchmenu'] !== undefined)
+  assert.ok(opener !== null, 'the branch menu toggle is rendered')
+  opener.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual([...sent], ['fetch'], 'opening the branch list with a remote fetches')
+
+  // With no remote there is nothing to fetch: opening is just opening.
+  const noRemoteTree = render([], false)
+  const opener2 = find(noRemoteTree, (node) => node.props?.attrs?.['data-lite-git-branchmenu'] !== undefined || node.props?.['data-lite-git-branchmenu'] !== undefined)
+  opener2.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual([...sent], [], 'opening the branch list with no remote sends nothing')
 })
