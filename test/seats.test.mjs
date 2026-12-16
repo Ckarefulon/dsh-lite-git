@@ -40,7 +40,7 @@ import { readFileSync } from 'node:fs'
  *
  * @param {unknown[]} [initial] the values `useState` returns, in call order
  */
-function loadBundle(seeds = []) {
+function loadBundle(seeds = [], options = {}) {
   const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
 
   let stateIndex = 0
@@ -110,7 +110,11 @@ function loadBundle(seeds = []) {
   }
 
   const factory = new Function('window', 'document', 'navigator', 'globalThis', 'require', 'fetch', source)
-  factory(globalThis, globalThis.document, globalThis.navigator, globalThis, require, () => {})
+  // `options.fetch` lets a test watch (and answer) the RPC the bundle makes —
+  // the refresh button is the first behaviour that is a *request* rather than a
+  // rendered tree, so the stub has to be able to see one.
+  const fetchStub = options.fetch ?? (async () => ({ status: 200, json: async () => ({ ok: true }) }))
+  factory(globalThis, globalThis.document, globalThis.navigator, globalThis, require, fetchStub)
 
   assert.ok(registered !== null, 'the bundle registered itself with the module loader')
   assert.equal(typeof registered.factory, 'function', 'and it registered a factory')
@@ -924,4 +928,161 @@ test('the branch name opens a menu of local branches, and can cut a new one', ()
   // A remote row carries its full ref in the DOM, which is what a browser fixture
   // would press; the payload it sends is `S26`'s job (test/e2e.mjs), where git
   // itself is asked whether the branch and its upstream came out right.
+})
+
+test('the branch menu sits above its scrim, so its rows receive the pointer', () => {
+  const bundle = loadBundle()
+  const { ctx, seats } = createCtx()
+  bundle.apply(ctx)
+
+  // The bug this pins: the scrim is a transparent full-panel div whose only job
+  // is "click outside to dismiss". The branch menu gave it an inline z-index
+  // above the menu's own, so the scrim covered every row — hover showed the
+  // default arrow and a press only closed the menu. The open-with menu in the
+  // diff tab never had the problem because it does not touch the z-index; the
+  // assertion is that the branch menu does not either.
+  const body = seats.find((seat) => seat.name === 'sidebar.right.pane.tab' && seat.key === 'dsh-lite-git/git')
+  const props = bodyProps(ctx)
+  const { ZH, interpolate } = bundle.internals
+  const t = (key, params) => interpolate(Object.prototype.hasOwnProperty.call(ZH, key) ? ZH[key] : key, params)
+
+  const status = {
+    ok: true,
+    repoRoot: 'C:/repo',
+    repoName: 'repo',
+    branch: { head: 'main', detached: false, ahead: 0, behind: 0, upstream: 'origin/main' },
+    branches: [{ name: 'main', current: true, upstream: 'origin/main', oid: 'aaaaaaa', at: null }],
+    remoteBranches: [],
+    head: { oid: 'a'.repeat(40), short: 'aaaaaaa', subject: 'init' },
+    remotes: ['origin'],
+    lastFetchAt: null,
+    autoFetchMs: 0,
+    summaryScript: '',
+    prefs: { trashHardDelete: false, trashShowAllRepos: false, openWith: '' },
+    files: [],
+    counts: { files: 0, staged: 0, partial: 0, conflicted: 0, additions: 0, deletions: 0 },
+    primary: 'fetch',
+    workspacePath: 'C:/repo',
+    workspaceIsRepoRoot: true,
+  }
+
+  // Same `useState` order as the other GitBody renders, with branchesOpen true.
+  bundle.seed([status, 'ready', null, null, null, new Set(), '', '', false, null, '', false, false, '', '', true, ''])
+  const tree = bundle.renderChecked('GitBody', body.component, { ...props, t })
+
+  const find = (node, predicate) => {
+    if (node === null || node === undefined || typeof node !== 'object') return null
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const hit = find(child, predicate)
+        if (hit !== null) return hit
+      }
+      return null
+    }
+    if (predicate(node)) return node
+    for (const child of node.children ?? []) {
+      const hit = find(child, predicate)
+      if (hit !== null) return hit
+    }
+    return null
+  }
+
+  const scrim = find(tree, (node) => node.props?.className === 'lite-git-menuScrim')
+  assert.ok(scrim !== null, 'the scrim is rendered while the menu is open')
+  assert.equal(scrim.props.style?.zIndex, undefined, 'the scrim must not lift itself above the menu with an inline z-index')
+
+  const menu = find(tree, (node) => node.props?.['data-lite-git-branches'] !== undefined)
+  assert.ok(menu !== null, 'the branch menu is rendered')
+
+  // Both z-index values come from the stylesheet, and the menu has to be the
+  // higher of the two. Reading the bundle's own stylesheet is the only way to
+  // assert the cascade without a browser.
+  const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const zOf = (selector) => {
+    const match = new RegExp(`${selector.replace('.', '\\.')}\\{[^}]*z-index:(\\d+)`).exec(source)
+    return match === null ? null : Number(match[1])
+  }
+  const scrimZ = zOf('.lite-git-menuScrim')
+  const menuZ = zOf('.lite-git-menu')
+  assert.ok(scrimZ !== null && menuZ !== null, `both rules declare a z-index (scrim ${scrimZ}, menu ${menuZ})`)
+  assert.ok(menuZ > scrimZ, `the menu (z-index ${menuZ}) must stack above the scrim (z-index ${scrimZ})`)
+})
+
+test('refresh fetches from the remote when there is one, and only re-reads when there is not', async () => {
+  // The behaviour this pins: a refresh used to be a status read, and a status
+  // read never touches the network — so the remote-branch list and the behind
+  // count were frozen at whatever the last background fetch had seen. Now a
+  // refresh with a remote sends `fetch` first.
+  const sent = []
+  const answer = (body) => ({ status: 200, json: async () => body })
+  const fetchStub = async (path, init) => {
+    const payload = JSON.parse(init.body)
+    sent.push(payload.action)
+    if (payload.action === 'fetch') return answer({ ok: true, files: [], branch: { head: 'main', detached: false, ahead: 0, behind: 2, upstream: 'origin/main' }, action: 'fetch', outcome: {} })
+    return answer({ ok: true, files: [], branch: { head: 'main', detached: false, ahead: 0, behind: 0, upstream: 'origin/main' } })
+  }
+
+  const withRemote = (remotes) => ({
+    ok: true,
+    repoRoot: 'C:/repo',
+    repoName: 'repo',
+    branch: { head: 'main', detached: false, ahead: 0, behind: 0, upstream: remotes.length > 0 ? 'origin/main' : null },
+    branches: [{ name: 'main', current: true, upstream: remotes.length > 0 ? 'origin/main' : null, oid: 'aaaaaaa', at: null }],
+    remoteBranches: [],
+    head: { oid: 'a'.repeat(40), short: 'aaaaaaa', subject: 'init' },
+    remotes,
+    lastFetchAt: null,
+    autoFetchMs: 0,
+    summaryScript: '',
+    prefs: { trashHardDelete: false, trashShowAllRepos: false, openWith: '' },
+    files: [],
+    counts: { files: 0, staged: 0, partial: 0, conflicted: 0, additions: 0, deletions: 0 },
+    primary: 'fetch',
+    workspacePath: 'C:/repo',
+    workspaceIsRepoRoot: true,
+  })
+
+  const find = (node, predicate) => {
+    if (node === null || node === undefined || typeof node !== 'object') return null
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const hit = find(child, predicate)
+        if (hit !== null) return hit
+      }
+      return null
+    }
+    if (predicate(node)) return node
+    for (const child of node.children ?? []) {
+      const hit = find(child, predicate)
+      if (hit !== null) return hit
+    }
+    return null
+  }
+
+  const triggerRefresh = async (remotes) => {
+    sent.length = 0
+    const bundle = loadBundle([], { fetch: fetchStub })
+    const { ctx, seats } = createCtx()
+    bundle.apply(ctx)
+    const body = seats.find((seat) => seat.name === 'sidebar.right.pane.tab' && seat.key === 'dsh-lite-git/git')
+    const { ZH, interpolate } = bundle.internals
+    const t = (key, params) => interpolate(Object.prototype.hasOwnProperty.call(ZH, key) ? ZH[key] : key, params)
+
+    bundle.seed([withRemote(remotes), 'ready', null, null, null, new Set(), '', '', false, null, '', false, false, '', '', false, ''])
+    const tree = bundle.renderChecked('GitBody', body.component, { ...bodyProps(ctx), t })
+    // The refresh button is an IconButton with the label `action.refresh`, and
+    // `refresh` is the only thing in the header that sends a fetch on a press.
+    const button = find(tree, (node) => node.props?.label === '刷新')
+    assert.ok(button !== null, 'the refresh button is rendered')
+    await button.props.onClick()
+    // `run` awaits rpc, which awaits the stub; a microtask turn lets it settle.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    return [...sent]
+  }
+
+  const withOrigin = await triggerRefresh(['origin'])
+  assert.deepEqual(withOrigin, ['fetch'], 'a repository with a remote fetches on refresh')
+
+  const withoutRemote = await triggerRefresh([])
+  assert.deepEqual(withoutRemote, ['status'], 'a repository with no remote only re-reads the status')
 })
