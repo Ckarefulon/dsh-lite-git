@@ -170,6 +170,8 @@ function createRuntime() {
       this.remount(element)
       await pump(label)
     },
+    /** The host nodes of the last render, for pressing and reading them. */
+    elements: () => elements,
   }
 }
 
@@ -208,6 +210,7 @@ function createPanel(options = {}) {
     primary: 'fetch',
     lastFetchAt: null,
     autoFetchMs: 0,
+    ...(options.status ?? {}),
   }
 
   // A working tree the test can move. `status` is answered from a real mutable
@@ -254,6 +257,18 @@ function createPanel(options = {}) {
   const answer = async (action, body) => {
     calls.push(action)
     if (action === 'status') return status()
+    if (action === 'push') {
+      const firstPush = statusFields.branch.upstream === null
+      if (firstPush) {
+        statusFields.branch = { ...statusFields.branch, upstream: 'origin/feature/new' }
+        statusFields.primary = 'fetch'
+      }
+      return {
+        action: 'push',
+        outcome: { remote: 'origin', published: firstPush, fetched: true, output: '' },
+        ...status(),
+      }
+    }
     if (action === 'commit' || action === 'commitAndPush') {
       commits.push({ paths: [...(body.paths ?? [])], summary: body.summary })
       // A real commit removes the committed paths from the list.
@@ -271,6 +286,9 @@ function createPanel(options = {}) {
 
   const fetchImpl = async (_path, init) => {
     const body = JSON.parse(init.body)
+    // A test can hold a request open (to look at the in-flight render) by
+    // handing in `onCall`, which is awaited before the host answers.
+    if (typeof options.onCall === 'function') await options.onCall(body.action)
     return { status: 200, json: async () => ({ ok: true, ...(await answer(body.action, body)) }) }
   }
 
@@ -355,6 +373,42 @@ function createPanel(options = {}) {
     commits,
     repo,
     summaryValue,
+    runtime,
+    /** The context button's visible label, e.g. Publish, Push or Fetch. */
+    contextLabel() {
+      const button = runtime.elements().find((host) => host.props['data-lite-git-context'] !== undefined)
+      if (button === undefined) return undefined
+      // Rendered nodes: host elements have `children`, text nodes are `{ kind: 'text', text }`.
+      const text = (node) => {
+        if (node === null || node === undefined) return ''
+        if (typeof node === 'string') return node
+        if (Array.isArray(node)) return node.map(text).join('')
+        if (node.kind === 'text') return node.text
+        return (node.children ?? []).map(text).join('')
+      }
+      return text(button)
+    },
+    /** The text of every banner currently shown, error and notice alike. */
+    banners() {
+      const text = (node) => {
+        if (node === null || node === undefined) return ''
+        if (typeof node === 'string') return node
+        if (Array.isArray(node)) return node.map(text).join('')
+        if (node.kind === 'text') return node.text
+        return (node.children ?? []).map(text).join('')
+      }
+      return runtime
+        .elements()
+        .filter((host) => typeof host.props?.className === 'string' && /^lite-git-banner\b/.test(host.props.className))
+        .map((host) => ({ className: host.props.className, text: text(host) }))
+    },
+    /** Press the single context button in the header. */
+    async pressContext() {
+      const button = runtime.elements().find((host) => host.props['data-lite-git-context'] !== undefined)
+      assert.ok(button !== undefined, 'the context button is rendered')
+      button.props.onClick()
+      await runtime.pump('context')
+    },
     /** The paths the panel is showing as ticked right now. */
     ticked() {
       return runtime
@@ -708,7 +762,75 @@ test('a conflicted row in the middle of a range is left alone', async () => {
   assert.deepEqual(panel.calls, ['status'], 'no request went out: a tick is a local choice')
 })
 
-// ------------------------------------------------------ what a commit sends
+// ------------------------------------------------- publishing a new branch
+
+test('a new branch says Publish and the press really pushes it', async () => {
+  const panel = createPanel({
+    status: {
+      branch: { head: 'feature/new', upstream: null, ahead: 0, behind: 0 },
+      primary: 'publish',
+    },
+  })
+  await panel.mount()
+  assert.equal(panel.contextLabel(), 'Publish', 'with no upstream and a remote, the button wears Publish')
+
+  await panel.pressContext()
+  // The RPC answer and the state it sets land after the press returns.
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await panel.pump('publish settled')
+  assert.deepEqual(
+    panel.calls.filter((action) => action !== 'status'),
+    ['push'],
+    'Publish must send the first push — not fetch, which left the branch on this machine',
+  )
+  assert.equal(panel.contextLabel(), 'Fetch', 'after the first push the branch tracks its upstream, so the button moves on')
+  assert.equal(panel.banners().some((banner) => banner.text === '已发布到这个远端'), true, 'and the notice says it was published')
+})
+
+test('an ordinary Push still sends push and says Pushed, not Published', async () => {
+  const panel = createPanel({
+    status: {
+      branch: { head: 'main', upstream: 'origin/main', ahead: 1, behind: 0 },
+      primary: 'push',
+    },
+  })
+  await panel.mount()
+  assert.equal(panel.contextLabel(), 'Push')
+
+  await panel.pressContext()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await panel.pump('push settled')
+  assert.deepEqual(panel.calls.filter((action) => action !== 'status'), ['push'])
+  assert.equal(panel.banners().some((banner) => banner.text === '已推送'), true, 'a push to an existing upstream is not called a publish')
+})
+
+test('while a first push is in flight the header says Publishing', async () => {
+  let release
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  // The push is held open so the in-flight render can be looked at.
+  const panel = createPanel({
+    status: {
+      branch: { head: 'feature/new', upstream: null, ahead: 0, behind: 0 },
+      primary: 'publish',
+    },
+    onCall: async (action) => {
+      if (action === 'push') await gate
+    },
+  })
+  await panel.mount()
+  const press = panel.pressContext()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const spinner = panel.runtime.elements().find((host) => host.props['data-lite-git-busy'] !== undefined)
+  assert.ok(spinner !== undefined, 'the context button has turned into a spinner while the push runs')
+  assert.equal(spinner.props['data-lite-git-busy'], 'publish', 'the busy kind is publish, not push or fetch')
+  release()
+  await press
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await panel.pump('publish finished')
+  assert.equal(panel.contextLabel(), 'Fetch', 'once it finishes, the button comes back with the new state')
+})
 
 test('the commit carries exactly the ticked paths', async () => {
   const panel = createPanel({ files: [{ path: 'a.txt' }, { path: 'b.txt' }, { path: 'c.txt' }] })

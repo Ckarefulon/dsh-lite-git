@@ -30,7 +30,7 @@ DSH 的右栏本来就是一个常驻的标签区。Git 面板放这里，意味
 | Summary / Description | Summary 常驻一行；最右边一个小三角展开 Description |
 | Commit | 只提交勾上的那些文件，不跑 `git add` |
 | Commit and Push | 提交后立刻推送；**推送失败不会说「提交失败」**——提交已经发生了，面板会明说「已提交 xxx，但推送失败」 |
-| 上下文按钮 | 落后远端时是 **Pull**，有本地未推送提交时是 **Push**，没有上游时是 **Publish**，否则是 **Fetch**。**落后优先于领先**：落后时推是注定被拒的，所以按钮给的是出路 |
+| 上下文按钮 | 落后远端时是 **Pull**，有本地未推送提交时是 **Push**，没有上游时是 **Publish**，否则是 **Fetch**。**落后优先于领先**：落后时推是注定被拒的，所以按钮给的是出路。**Publish 就是第一次推送**：点它发的是 `push`（没有上游时宿主会 `git push --set-upstream`），新分支由此出现在远端并设好跟踪，成功后按钮回到 Fetch，提示「已发布到这个远端」。刚在分支菜单里新建、还没推过的分支第一次读到的就是 Publish |
 | Pull | 一个 git pull --ff-only --no-rebase：把远端的提交快进到当前分支。**永不 merge、永不 rebase**——merge 会在你勾选的文件底下冒出一个提交，改变你正在看的东西。分叉了就拒绝并说明去终端处理 |
 | 切分支 | 标题栏的分支名就是按钮。点开是**本地分支列表**（当前分支置顶并打勾），点一个就切过去；底部输入名字可以**从当前 HEAD 新建分支**并切过去。git switch 而不是 checkout——后者还会把同名文件当 pathspec
 | 拉远端分支 | 菜单下半部分是**远端分支**：只列「本地还没有」的那些，点一下就在本地建同名分支、设好跟踪并切过去（一条 `git switch -c <名> --track <远端>`）。本地已有的远端分支不会再列一遍——那种情况该切本地那个 |
@@ -253,7 +253,7 @@ npm run test:live # 探测一个正在运行的 DSH（不在 npm test 里，需�
 | `test/index.test.mjs` | Config 字段与默认值、**路由载体与「只注册一次」**、错误码映射 |
 | `test/client.test.mjs` | 按 manifest 的确切路径加载真实 bundle；三个 tab 类型的 id/kind/guide/keepMounted；每个 slot key 都是注册过的 id；字典与错误码齐全；无 hook 的三个组件按渲染树断言 |
 | `test/seats.test.mjs` | **把每个注册进来的 seat 都渲染一遍**，含隐藏态和无 session 态。这是补盲区的：`client.test.mjs` 从不渲染三个 body，而 body 渲染期抛错就是整个面板变白（真实发生过——一个 `const` 被依赖数组提前引用，ReferenceError 打白了面板，而其余测试全绿） |
-| `test/focus.test.mjs` | **唯一会跑 effect 的套件**：拿真实 bundle 跑在一个小号 React 上（state / effect / 依赖比较 / ref），断言「重新看向面板」真的发生了——打开读一次、回来再读一次、冷却期内的连发只读一次、切走再切回也算——以及**勾选状态是怎么来的**：打开全勾、取消勾的刷新后仍不勾、新出现的自动勾上、离开列表的路径清掉记忆、提交带的就是那几条路径 |
+| `test/focus.test.mjs` | **唯一会跑 effect 的套件**：拿真实 bundle 跑在一个小号 React 上（state / effect / 依赖比较 / ref），断言「重新看向面板」真的发生了——打开读一次、回来再读一次、冷却期内的连发只读一次、切走再切回也算——以及**勾选状态是怎么来的**：打开全勾、取消勾的刷新后仍不勾、新出现的自动勾上、离开列表的路径清掉记忆、提交带的就是那几条路径；还有上下文按钮：新分支显示 Publish，按下去发的确实是 `push`、转圈显示 Publishing、成功后回到 Fetch |
 | `test/e2e.mjs` | 真实 git、真实 handler、真实路由层：读状态**不改索引**（前后 `git status` 逐字节比对）、提交只含勾选路径（且终端里另存的暂存不受影响）、冲突被宿主点名拒绝、push 到本地裸远端、推送被拒、舍弃单文件/全部/重命名/新增删除、回收站增删清空、按仓库过滤、扫描深度 |
 | `test/check.mjs` | manifest 指向的文件都存在且进得了 tarball、patch 层只有一行且没有密钥、两份线协议字面量一致、字典与 `locale/*.json` 一致、每个 `t('字面量')` 都能查到、README/workflow 的存在性与内容 |
 | `scripts/check-client-bundle.mjs` | 复刻 client-modules 的判定：`exports["./client"]` 指向的文件是否真的存在 |

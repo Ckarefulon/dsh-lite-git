@@ -570,6 +570,7 @@ test('the header says so, with a spinner, while push or fetch is running', () =>
   for (const [busy, sentence] of [
     ['fetch', '正在Fetch…'],
     ['push', '正在Push…'],
+    ['publish', '正在Publish…'],
     ['pull', '正在Pull…'],
     ['checkout', '正在切换分支…'],
     ['commit', '正在Commit…'],
@@ -595,7 +596,7 @@ test('the header says so, with a spinner, while push or fetch is running', () =>
   // Both languages can say every busy sentence, and none of them is the raw key:
   // a missing one would render as `doing.fetch` in the user's tooltip.
   const { busyLabel } = bundle.internals
-  for (const kind of ['fetch', 'push', 'pull', 'checkout', 'commit', 'discard', 'stage', 'bind', 'script', 'refresh']) {
+  for (const kind of ['fetch', 'push', 'publish', 'pull', 'checkout', 'commit', 'discard', 'stage', 'bind', 'script', 'refresh']) {
     for (const [label, dict] of [['zh', ZH], ['en', EN]]) {
       const text = busyLabel(kind, translate(dict))
       assert.notEqual(text, '', `${label} has a sentence for ${kind}`)

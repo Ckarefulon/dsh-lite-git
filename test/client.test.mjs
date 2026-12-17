@@ -631,7 +631,7 @@ describe('pure helpers', () => {
     assert.equal(internals.contextLabelKey({ primary: 'fetch' }), 'action.fetch')
     assert.equal(internals.contextLabelKey(null), 'action.fetch')
     assert.equal(internals.contextAction({ primary: 'push' }), 'push')
-    assert.equal(internals.contextAction({ primary: 'publish' }), 'fetch', 'publishing is a push, but with no upstream it is not')
+    assert.equal(internals.contextAction({ primary: 'publish' }), 'push', 'publishing is the first push: no upstream yet, so Push sets it')
     assert.equal(internals.contextAction({ primary: 'pull' }), 'pull', 'behind means Pull, not the push that would be refused')
     assert.equal(internals.contextAction({ primary: 'fetch' }), 'fetch')
     assert.equal(internals.contextAction(null), 'fetch')

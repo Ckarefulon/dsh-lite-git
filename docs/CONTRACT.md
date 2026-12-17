@@ -174,6 +174,18 @@ refused* — `push` deliberately fetches first and then refuses — so offering 
 there would offer the one action already known to fail. Pull leaves local commits
 alone, which is why it also wins when the branch is ahead *and* behind.
 
+`primary` names what the button **offers**, not a separate wire action. The
+client maps `push` and `publish` both to the `push` action: with no upstream the
+host's `push` runs `git push --set-upstream <remote> HEAD` and reports
+`outcome.published: true`, which is exactly what publishing a new branch means.
+A newly created branch (menu `create: true`) has `upstream: null`, so its first
+status reads `primary: 'publish'`; the press sends `push`, the branch appears on
+the remote with a tracking upstream, and the fresh status that comes back reads
+`primary: 'fetch'`. The button's label, spinner (`doing.publish`) and success
+notice ("已发布到这个远端" / "Published this branch to the remote") follow that
+distinction; the same notice is used when Commit and Push publishes a branch
+that had no upstream. There is deliberately no `publish` action in `ACTIONS`.
+
 `head` is the commit a discarded diff would be taken *against*, which is why the
 trash can say "against `a1b2c3d` *init*" and mean it.
 
@@ -735,9 +747,16 @@ this package on the next upgrade.
 | the route carrier, single registration under a hostile service order, error classification | `test/index.test.mjs` |
 | every registration identity, the wire literals, the dictionaries, and the hook-free components' rendered trees | `test/client.test.mjs` |
 | that every registered seat **renders** — the bodies, hidden states, and no-session states | `test/seats.test.mjs` |
-| the whole host stack against **real git**, mutation by mutation | `test/e2e.mjs`, 420 assertions over 27 sections that build their own fixtures (S24 starts a real child for the open-with menu; S25 builds a bare remote to pull from; S26 switches and cuts branches; S27 pushes a branch that exists only on the remote and brings it back down) |
+| the whole host stack against **real git**, mutation by mutation | `test/e2e.mjs`, 428 assertions over 27 sections that build their own fixtures (S24 starts a real child for the open-with menu; S25 builds a bare remote to pull from; S26 switches and cuts branches; S27 pushes a branch that exists only on the remote and brings it back down) |
 | the manifest, the patch layer, the tarball's contents, the two copies of the wire contract, the dictionaries, the workflow | `test/check.mjs` |
 | that the client bundle would not abort the Host boot | `scripts/check-client-bundle.mjs` |
+
+The client's context button has its own end-to-end coverage in
+`test/focus.test.mjs`, against a small React that runs real effects and state:
+a new branch with no upstream reads `Publish`, pressing it sends `push` (not
+`fetch`), the in-flight header says `Publishing`, and once the host answers with
+an upstream the button returns as `Fetch` with the "published" notice. An
+ordinary push still sends `push` and says "已推送".
 
 The e2e suite is deliberately hostile about §4, in both directions:
 

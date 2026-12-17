@@ -1851,6 +1851,26 @@ async function main() {
     eq('the branch that is now local is no longer offered as a remote one', nowOffered.includes('origin/release/1.x'), false)
     ok('and it is listed as a local branch, marked current', after.body.branches.some((entry) => entry.name === 'release/1.x' && entry.current === true), after.body.branches)
 
+    // A branch cut from the menu has no upstream yet, and the repository has a
+    // remote, so its status says Publish. Publishing is not a separate action:
+    // the press is a plain `push`, and the host's first-push path sets the
+    // upstream and puts the branch on the remote.
+    const cut = await harness.call(ACTIONS.CHECKOUT, { sessionId: SESSION, name: 'feature/new', create: true })
+    eq('a newly created branch reports Publish as its primary action', cut.body.primary, 'publish')
+    eq('because it has no upstream yet', cut.body.branch.upstream, null)
+    const published = await harness.call(ACTIONS.PUSH, { sessionId: SESSION })
+    eq('the first push of a new branch is ok', published.body.ok, true)
+    eq('and reports that it published the branch', published.body.outcome.published, true)
+    eq('the branch now tracks its remote counterpart', published.body.branch.upstream, 'origin/feature/new')
+    eq('so the context button is Fetch again', published.body.primary, 'fetch')
+    const remoteBranches = (await git(remote, ['branch', '--format=%(refname:short)'])).stdout.split('\n').map((line) => line.trim())
+    ok('the new branch really exists on the remote', remoteBranches.includes('feature/new'), remoteBranches)
+    eq(
+      'and git agrees the local branch tracks it',
+      (await git(workspace, ['rev-parse', '--abbrev-ref', 'feature/new@{upstream}'])).stdout.trim(),
+      'origin/feature/new',
+    )
+
     // A remote ref that is not usable is refused rather than half-run. Two
     // shapes: a malformed ref (rejected before git sees it) and a well-formed one
     // that no longer exists (git's "invalid reference", reported as "refresh and
