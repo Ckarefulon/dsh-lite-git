@@ -291,6 +291,26 @@ describe('handlers: workspace mode versus session mode', () => {
     assert.equal(status.candidates[0].relativePath, '.')
   })
 
+  it('keeps unbinding live in session mode even when the workspace is the repository root', async () => {
+    const dir = await tempDir('h-root-session')
+    const workspace = join(dir, 'ws')
+    await mkdir(workspace, { recursive: true })
+    const stateDir = join(dir, 'state')
+    const sessions = { s1: liveSession(workspace, [userEvent('看看这个仓库')]) }
+    const { call } = makeHandlers({ workspace, stateDir, sessions, existing: [workspace] })
+    // Workspace mode: the root cannot be unbound, as before.
+    assert.equal((await call(ACTIONS.STATUS, { sessionId: 's1' })).workspaceIsRepoRoot, true)
+    await call(ACTIONS.SET_MODE, { sessionId: 's1', mode: 'session' })
+    const picked = await call(ACTIONS.BIND, { sessionId: 's1', repoRoot: workspace })
+    assert.equal(picked.repoRoot, workspace)
+    const status = await call(ACTIONS.STATUS, { sessionId: 's1' })
+    assert.equal(status.repoRoot, workspace)
+    assert.equal(status.workspaceIsRepoRoot, false, 'the session binding can be cleared')
+    const cleared = await call(ACTIONS.BIND, { sessionId: 's1', repoRoot: null })
+    assert.equal(cleared.cleared, true)
+    assert.equal((await call(ACTIONS.STATUS, { sessionId: 's1' })).repoRoot, null)
+  })
+
   it('lists candidates by workspace-relative path', async () => {
     const dir = await tempDir('h-rel')
     const workspace = join(dir, 'ws')
