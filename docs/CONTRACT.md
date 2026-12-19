@@ -74,7 +74,8 @@ the host sends is already user-facing (Chinese), and the browser half localises
 |---|---|---|
 | `status` | `sessionId` | the whole panel state (see below), or the picker's candidate list when nothing is bound |
 | `bind` | `sessionId`, `repoRoot: string \| null` | `{ repoRoot, bound }` or `{ cleared: true }` |
-| `repos` | `sessionId` | `{ candidates, scanned, scanTruncated, repoRoot, source }` |
+| `setMode` | `sessionId`, `mode: 'workspace' \| 'session' \| 'auto'` | `{ workspacePath, mode }` — remembers the mode per workspace; entering `session` clears the workspace-level binding and the workspace's session bindings; `auto` forgets this session's manual/unbind decision so content detection answers again (session mode only) |
+| `repos` | `sessionId` | `{ candidates, scanned, scanTruncated, repoRoot, source, mode, detection }` |
 | `commit` | `sessionId`, `summary`, `description?`, `paths: string[]` | `{ commit, ...status }` |
 | `commitAndPush` | same | `{ commit, push: { ok, ... } , ...status }` |
 | `push` | `sessionId` | `{ action: 'push', outcome, ...status }` |
@@ -109,6 +110,7 @@ excluded into the commit.
 ```
 {
   workspacePath, workspaceTitle, source: 'binding' | 'detected' | 'none',
+  mode: 'workspace' | 'session', detection: { score, evidence: string[] } | null,
   workspaceIsRepoRoot: boolean,
   repoRoot, repoName, head: { oid, short, subject },
   branch: { oid, head, upstream, ahead, behind, detached, unborn },
@@ -123,6 +125,11 @@ excluded into the commit.
   summaryScript
 }
 ```
+
+In session mode, `source` is `'detected'` when the repository came from content
+detection and `detection` carries the winning score and the evidence kinds
+(`mention`, `path`, `name`, `relativePath`). Both fields are also present in
+the unbound picker payload, together with `candidates` carrying `relativePath`.
 
 `workspaceIsRepoRoot` is `true` when the workspace directory is itself the root of
 the bound repository, compared through `workspaceKey` so two spellings of one
@@ -273,6 +280,8 @@ the same trap `dsh-tailscale-remote` documents.
 
 ```
 bindings.json   { version, bindings: { <canonical workspace path>: { repoRoot, workspacePath, updatedAt } } }
+modes.json      { version, modes: { <workspace key>: { mode: 'session', workspacePath, updatedAt } } } — absent = 'workspace'
+session-bindings.json  { version, bindings: { <sessionId>: { repoRoot: string | null, workspacePath, updatedAt } } }
 prefs.json      { version, trashHardDelete, trashShowAllRepos, openWith }
 scripts.json    { version, scripts: { <canonical repository path>: script } }
 trash/index.json  { version, entries: [ ... ] }
@@ -297,6 +306,27 @@ original spelling is stored alongside for display.
 **A stale binding is dropped, not reported.** If the bound directory is gone, or
 is no longer a repository, `resolveBinding` clears the record and re-detects. A
 broken binding the user cannot clear from the UI is worse than re-deciding.
+
+**Two binding modes, remembered per workspace.** `modes.json` holds a record only
+for a workspace that switched to per-conversation binding; a workspace without
+one uses the historical per-workspace mode. Status payloads carry `mode`
+(`workspace` | `session`) and, in session mode, `detection` (`{ score, evidence }`
+or `null`). Candidates always carry `relativePath`, the repository root written
+relative to the workspace (`"."` for the workspace root), computed by the host
+and shown by the client instead of an absolute path.
+
+**Per-conversation resolution** (`session` mode): a hand-picked binding in
+`session-bindings.json` wins; an explicit unbind is stored as `repoRoot: null`
+and keeps the conversation unbound. Otherwise the host scans the workspace and
+scores its candidates from the user's own `user/message` events (`lib/host/detect.js`):
+`@path` mentions and plain paths inside a repository score highest, repository
+names and workspace-relative paths add to it. A repository is chosen only when
+its score reaches `DETECTION_MIN_SCORE` (6) and beats the runner-up by
+`DETECTION_MARGIN` (1.5×); ties and weak signals leave the conversation unbound.
+Automatic answers are recomputed on each read and never persisted, so a later
+message can change the evidence. Entering session mode clears the workspace's
+`bindings.json` entry and its session bindings; `workspaceIsRepoRoot` stays
+`false` in session mode so unbinding a conversation is always possible.
 
 ---
 

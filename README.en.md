@@ -47,7 +47,7 @@ The column is narrow (300px minimum, and a narrow viewport makes it full-screen)
 | Expanding context | The lines git left out between two hunks become one `N unchanged lines` row with **two arrows at its left: ▾ pulls 20 lines down from above, ▴ pulls 20 up from below**. Press either as often as you like, from both ends at once if you want. Only the gap you pressed opens |
 | Hide whitespace | An icon in the diff tab's header (two vertical bars) that re-reads with `git diff -w`, so an indentation-only or trailing-space change stops counting as a change. **git** decides that, not the client |
 | Open in another program | A button in the diff tab's top-right corner opens the file in **the program used last**; the caret beside it lists everything available: the system default, Notepad, and "show in folder". The program starts on the **host** — so on a phone over Tailscale the window opens on the computer — and the panel says "opened with Notepad" so that is not a guess. Add your own editor with `openWith` in the config |
-| Repository binding | A workspace that is itself a repository binds automatically and is remembered; otherwise pick from the repositories found under the workspace, or type a path |
+| Repository binding | Two modes, **remembered per workspace**. By default the whole workspace binds one repository (the workspace itself when it is a repository, otherwise pick from the repositories found under it). A workspace can also switch to **per-conversation** binding: each conversation binds its own repository, and one is detected from the conversation content when the user has not picked one. |
 
 ## Requirements
 
@@ -138,6 +138,32 @@ right column, guide page
   repository root**: clearing the binding there would only re-detect the same directory on the next read,
   so the press would report success and change nothing. The tooltip says as much. It stays live when the
   workspace is somewhere else — a subdirectory of a repository, or a plain folder bound to one by hand.
+  In per-conversation mode unbind applies to **this conversation only**, and it is an explicit "no
+  repository" choice: it stays live even when the workspace is the repository root, and detection does
+  not bind it straight back.
+
+### Repository binding: per workspace or per conversation
+
+- **The setting is remembered per workspace.** Every workspace starts in "per workspace" mode. Switching
+  to "per conversation" from the Git panel's header button (beside the repository name) or from the
+  top of the unbound picker only affects that workspace and is remembered the next time it is opened.
+- **Per workspace** (default) is the original behaviour: one binding for the whole workspace, detected
+  automatically when the workspace is itself a repository, or picked from the scanned repository list.
+- **Per conversation** gives each conversation its own binding. Entering this mode clears the
+  workspace's existing workspace-level binding (it is not kept as a fallback) and clears existing
+  per-session picks of that workspace, starting clean.
+- **Repository picker on a new conversation.** In a per-conversation workspace, the new-conversation
+  row shows a repository selector to the right of the workspace and Agent preset pickers. It may be
+  left on automatic detection; picking a repository inserts a real `@folder/` reference **at the very
+  front of the composer draft** (existing text stays after it) and binds the conversation to it.
+- **Detection when nothing was picked** reads only the user's own messages in that conversation
+  (`@path` mentions, file or folder paths written in the text, repository names), scores the scanned
+  candidate repositories, and chooses one only when it clearly leads. A tie or no signal leaves the
+  conversation unbound until a later message supplies the signal. A manual pick always wins; unbinding
+  the conversation in the panel is remembered and is not overridden by detection until the user picks
+  again.
+- **Relative paths.** The repository list shows each repository by its name and its path relative to
+  the workspace (`. ` for the workspace root itself); the absolute path is kept in the hover title.
 
 ### While a push, a pull or a fetch is running
 
@@ -218,7 +244,8 @@ you can judge for yourself.
 Every field is volatile, so a change on the settings page takes effect without a restart.
 
 **Where state lives**: `<DSH_HOME>/dsh-lite-git/` (falling back to `~/.dsh`) — `bindings.json` (workspace →
-repository), `prefs.json` (the two remembered choices), and `trash/index.json` plus `trash/<id>.diff`. The trash keeps
+repository), `modes.json` (binding mode remembered per workspace, defaulting to per workspace),
+`session-bindings.json` (session → repository, used in per-conversation mode), `prefs.json` (the two remembered choices), and `trash/index.json` plus `trash/<id>.diff`. The trash keeps
 **that one diff and nothing else** — no second copy of the file: restoring replays it with `git apply`, so the record the
 panel shows and the thing a restore needs are the same bytes. Every write goes through a temp file and a rename, so a
 crash mid-write cannot truncate a file.
