@@ -339,13 +339,13 @@ test('HeroRepoPicker calls the same number of hooks whether idle, hidden, waitin
 })
 
 test('HeroRepoPicker shows the bound repository name, or the auto tag when detection chose it', () => {
-  const bound = renderHero({ seeds: ['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'binding' }, false, false, null] })
+  const bound = renderHero({ seeds: ['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'binding' }, 'session-hero', false, false, null] })
   const boundTree = bound.bundle.renderChecked('HeroRepoPicker', bound.seat.component, bound.seat.inject('session-hero'))
   assert.equal(boundTree.props['data-lite-git-herorepo'], 'bound')
   const chip = find(boundTree, (node) => node.props?.className === 'lite-git-heroChip')
   assert.equal(textOf(chip), 'api')
 
-  const detected = renderHero({ seeds: ['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'detected' }, true, false, null] })
+  const detected = renderHero({ seeds: ['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'detected' }, 'session-hero', true, false, null] })
   const detectedTree = detected.bundle.renderChecked('HeroRepoPicker', detected.seat.component, detected.seat.inject('session-hero'))
   assert.equal(detectedTree.props['data-lite-git-herorepo'], 'detected')
   const rows = findAll(detectedTree, attrs('data-lite-git-herorepopick'))
@@ -374,7 +374,7 @@ test('a claimed slash-command draft is not rebuilt, and the failure is reported 
     calls.push(JSON.parse(init.body))
     return { status: 200, json: async () => ({ ok: true, repoRoot: 'C:/work/packages/api', bound: true }) }
   }
-  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, true, false, null], services, fetch })
+  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, 'session-hero', true, false, null], services, fetch })
   const tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
   const apiRow = find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/api')
   apiRow.props.onClick()
@@ -387,7 +387,7 @@ test('when the session input is unavailable, the plain @folder/ text is prefixed
   const shell = { setDraft: (next) => drafts.push(next), snapshot: { draft: 'hello' }, focus: () => {} }
   const sessions = { binding: () => ({ ctx: {} }) }
   const services = { sessions, conversation: { input: { for: () => shell, shellFor: () => shell } } }
-  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, true, false, null], services })
+  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, 'session-hero', true, false, null], services })
   const tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
   const webRow = find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/web')
   webRow.props.onClick()
@@ -396,21 +396,21 @@ test('when the session input is unavailable, the plain @folder/ text is prefixed
 })
 
 test('HeroRepoPicker stays hidden in a workspace that binds repositories per workspace', () => {
-  const { bundle, seat } = renderHero({ seeds: ['ready', { ...SESSION_DATA, mode: 'workspace', repoRoot: 'C:/work' }, false, false, null] })
+  const { bundle, seat } = renderHero({ seeds: ['ready', { ...SESSION_DATA, mode: 'workspace', repoRoot: 'C:/work' }, 'session-hero', false, false, null] })
   const tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
   assert.equal(tree, null)
 })
 
 test('HeroRepoPicker shows an automatic chip, and its menu lists repositories by relative path', () => {
-  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, true, false, null] })
-  // phase 'ready', data, open, busy, notice
-  bundle.seed(['ready', SESSION_DATA, false, false, null])
+  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, 'session-hero', true, false, null] })
+  // phase 'ready', data, dataFor, open, busy, notice
+  bundle.seed(['ready', SESSION_DATA, 'session-hero', false, false, null])
   const chipTree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
   assert.equal(chipTree.props['data-lite-git-herorepo'], 'auto')
   const chip = find(chipTree, (node) => node.props?.className === 'lite-git-heroChip')
   assert.ok(textOf(chip).includes('hero.repoAuto'), 'unbound chip says it will auto-detect')
 
-  bundle.seed(['ready', SESSION_DATA, true, false, null])
+  bundle.seed(['ready', SESSION_DATA, 'session-hero', true, false, null])
   const menuTree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
   const picks = findAll(menuTree, attrs('data-lite-git-herorepopick'))
   assert.deepEqual(picks.map((node) => node.props['data-lite-git-herorepopick']), ['', 'packages/api', 'packages/web'])
@@ -427,7 +427,7 @@ test('choosing a repository binds this session and puts a folder @-reference at 
     },
     caret: { start: 18, end: 18 },
   })
-  const { bundle, seat, calls } = renderHero({ seeds: ['ready', SESSION_DATA, true, false, null], services: composer.services })
+  const { bundle, seat, calls } = renderHero({ seeds: ['ready', SESSION_DATA, 'session-hero', true, false, null], services: composer.services })
   const tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
   const apiRow = find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/api')
   assert.ok(apiRow !== undefined)
@@ -451,7 +451,7 @@ test('choosing a repository binds this session and puts a folder @-reference at 
 
 test('choosing a repository with an empty draft inserts the chip through the composer’s own addReferences', async () => {
   const composer = fakeComposer({ draft: { text: '', references: [] }, caret: { start: 0, end: 0 } })
-  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, true, false, null], services: composer.services })
+  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, 'session-hero', true, false, null], services: composer.services })
   const tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
   const webRow = find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/web')
   webRow.props.onClick()
@@ -471,7 +471,7 @@ test('pressing automatic detection asks the host to forget the manual choice', a
     return { status: 200, json: async () => ({ ok: true, workspacePath: 'C:/work', mode: 'session', repoRoot: null, source: 'none', candidates: SESSION_DATA.candidates }) }
   }
   const { bundle, seat } = renderHero({
-    seeds: ['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'binding' }, true, false, null],
+    seeds: ['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'binding' }, 'session-hero', true, false, null],
     services: composer.services,
     fetch,
   })
@@ -508,7 +508,7 @@ test('the selector hides while the hero is moving the draft to another workspace
     ],
   }
   const useWorkspaces = (selector) => selector(snapshot)
-  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, false, false, null] })
+  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, 'session-hero', false, false, null] })
   const props = { ...seat.inject('session-hero'), useWorkspaces }
   // `session-hero` is not in any workspace list: it is being replaced, so nothing from
   // the old workspace's read is offered.
@@ -524,7 +524,7 @@ test('the selector hides while the hero is moving the draft to another workspace
   const propsAfter = { ...seat.inject('session-hero'), useWorkspaces: (selector) => selector(after) }
   // The hook stubs return the seeded state for each render, so re-seed the
   // ready state before rendering again.
-  bundle.seed(['ready', SESSION_DATA, false, false, null])
+  bundle.seed(['ready', SESSION_DATA, 'session-hero', false, false, null])
   const tree = bundle.renderChecked('HeroRepoPicker', seat.component, propsAfter)
   assert.ok(tree !== null && tree.props['data-lite-git-herorepo'] === 'auto')
 })
