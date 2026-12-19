@@ -289,6 +289,7 @@ describe('the action surface', () => {
       'repos',
       'runScript',
       'saveScript',
+      'setMode',
       'status',
       'trashClear',
       'trashDelete',
