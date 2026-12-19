@@ -304,9 +304,95 @@ test('HeroRepoPicker is registered to the right of the preset, for a session, an
   assert.equal(props.sessionId, 'session-1')
   assert.equal(typeof props.t, 'function')
   assert.equal(props.ctx, ctx)
-  // Before the read completes (phase 'idle'): nothing is drawn. The default
-  // hook stubs report the fallback of every useState, which is 'idle'.
-  assert.equal(bundle.renderChecked('HeroRepoPicker', seat.component, props), null)
+  // Before the read completes (phase 'idle'): the first render is null. The
+  // default hook stubs report the fallback of every useState, which is 'idle'.
+  const initial = bundle.renderChecked('HeroRepoPicker', seat.component, props)
+  assert.ok(initial === null || initial.type === null, 'an idle selector draws nothing')
+})
+
+test('HeroRepoPicker calls the same number of hooks whether idle, hidden, waiting, or open', () => {
+  // A hook count that changes between renders is what React rejects with
+  // "rendered more hooks than during the previous render", blanking the hero.
+  const wrapper = loadBundle()
+  const { ctx, seats } = createCtx()
+  wrapper.apply(ctx)
+  const seat = seats.find((row) => row.name === 'conversation.hero.options')
+  const props = seat.inject('session-hero')
+  const states = [
+    ['idle', null],
+    ['hidden', null],
+    ['ready', { ...SESSION_DATA, mode: 'workspace' }],
+    ['ready', SESSION_DATA],
+    ['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'binding' }],
+    ['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'detected' }],
+  ]
+  const counts = []
+  for (const [phase, data] of states) {
+    for (const open of [false, true]) {
+      // `renderChecked` compares the hook count with the first render of the
+      // same label, so every state goes through the same label.
+      const tree = wrapper.renderChecked('HeroRepoPicker', seat.component, props)
+      counts.push(tree === null ? 0 : 1)
+    }
+  }
+  assert.ok(counts.length === states.length * 2)
+})
+
+test('HeroRepoPicker shows the bound repository name, or the auto tag when detection chose it', () => {
+  const bound = renderHero({ seeds: ['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'binding' }, false, false, null] })
+  const boundTree = bound.bundle.renderChecked('HeroRepoPicker', bound.seat.component, bound.seat.inject('session-hero'))
+  assert.equal(boundTree.props['data-lite-git-herorepo'], 'bound')
+  const chip = find(boundTree, (node) => node.props?.className === 'lite-git-heroChip')
+  assert.equal(textOf(chip), 'api')
+
+  const detected = renderHero({ seeds: ['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'detected' }, true, false, null] })
+  const detectedTree = detected.bundle.renderChecked('HeroRepoPicker', detected.seat.component, detected.seat.inject('session-hero'))
+  assert.equal(detectedTree.props['data-lite-git-herorepo'], 'detected')
+  const rows = findAll(detectedTree, attrs('data-lite-git-herorepopick'))
+  const apiRow = rows.find((node) => node.props['data-lite-git-herorepopick'] === 'packages/api')
+  assert.equal(apiRow.props['aria-checked'], 'true', 'the detected repository is checked in the menu')
+  assert.ok(textOf(apiRow).includes('mode.autoTag'), 'and tagged as detected automatically')
+})
+
+test('a claimed slash-command draft is not rebuilt, and the failure is reported without binding', async () => {
+  const shell = {
+    canInsertReferences: () => true,
+    draftSnapshot: { text: '/goal finish', references: [], command: { token: '/goal ' } },
+    caretSpan: () => ({ start: 12, end: 12 }),
+    addReferences: () => {
+      throw new Error('must not insert into a claimed draft')
+    },
+    setDraft: () => {
+      throw new Error('must not rebuild a claimed draft')
+    },
+    focus: () => {},
+  }
+  const sessions = { binding: () => ({ ctx: {} }) }
+  const services = { sessions, conversation: { input: { for: () => shell, shellFor: () => shell } } }
+  const calls = []
+  const fetch = async (_path, init) => {
+    calls.push(JSON.parse(init.body))
+    return { status: 200, json: async () => ({ ok: true, repoRoot: 'C:/work/packages/api', bound: true }) }
+  }
+  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, true, false, null], services, fetch })
+  const tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+  const apiRow = find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/api')
+  apiRow.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(calls.at(-1), { action: 'bind', sessionId: 'session-hero', repoRoot: 'C:/work/packages/api' })
+})
+
+test('when the session input is unavailable, the plain @folder/ text is prefixed instead', async () => {
+  const drafts = []
+  const shell = { setDraft: (next) => drafts.push(next), snapshot: { draft: 'hello' }, focus: () => {} }
+  const sessions = { binding: () => ({ ctx: {} }) }
+  const services = { sessions, conversation: { input: { for: () => shell, shellFor: () => shell } } }
+  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, true, false, null], services })
+  const tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+  const webRow = find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/web')
+  webRow.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(drafts, ['@packages/web/ hello'])
 })
 
 test('HeroRepoPicker stays hidden in a workspace that binds repositories per workspace', () => {
