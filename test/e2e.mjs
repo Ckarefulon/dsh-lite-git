@@ -1962,6 +1962,41 @@ async function main() {
     const otherStatus = await otherHarness.call(ACTIONS.STATUS, { sessionId: SESSION })
     eq('another workspace keeps the default workspace mode', otherStatus.body.mode, 'workspace')
     eq('and detects itself as a repository', otherStatus.body.repoRoot, otherWorkspace)
+
+    // A workspace that IS a repository can list its sub-repositories so the
+    // bind page can offer a rebind; the list still never descends into a
+    // nested repository.
+    const mono = join(scratch, 'mono-workspace')
+    await initRepo(mono)
+    await put(join(mono, 'root.txt'), 'root\n')
+    await commitAll(mono, 'mono root')
+    const sub = join(mono, 'apps', 'site')
+    await initRepo(sub)
+    await put(join(sub, 'index.txt'), 'site\n')
+    await commitAll(sub, 'site init')
+    const vendored = join(mono, 'apps', 'site', 'vendor', 'lib')
+    await initRepo(vendored)
+    await commitAll(vendored, 'vendored')
+    const monoHarness = createHarness({ workspacePath: mono, stateDir: join(scratch, 'state-28-mono') })
+    const monoStatus = await monoHarness.call(ACTIONS.STATUS, { sessionId: SESSION })
+    eq('the mono-repo workspace binds to itself by default', monoStatus.body.repoRoot, mono)
+    eq('and says the workspace is the repository root', monoStatus.body.workspaceIsRepoRoot, true)
+    const monoPaths = monoStatus.body.candidates.map((c) => c.path)
+    ok('its candidates include the workspace itself', monoPaths.includes(mono), monoPaths)
+    ok('and a repository nested inside it, for rebinding', monoPaths.includes(sub), monoPaths)
+    eq('but never one inside another repository', monoPaths.includes(vendored), false)
+    eq('the nested repository carries its relative path', monoStatus.body.candidates.find((c) => c.path === sub)?.relativePath, 'apps/site')
+    // Rebinding the workspace repository to a sub-repository is a real bind.
+    const rebound = await monoHarness.call(ACTIONS.BIND, { sessionId: SESSION, repoRoot: sub })
+    eq('rebinding to the sub-repository succeeds', rebound.body.ok, true)
+    eq('and reports the new repository', rebound.body.repoRoot, sub)
+    const afterRebind = await monoHarness.call(ACTIONS.STATUS, { sessionId: SESSION })
+    eq('status resolves the new repository', afterRebind.body.repoRoot, sub)
+    eq('which is no longer the workspace root', afterRebind.body.workspaceIsRepoRoot, false)
+    // Binding back to the workspace itself works too.
+    const backToRoot = await monoHarness.call(ACTIONS.BIND, { sessionId: SESSION, repoRoot: mono })
+    eq('binding back to the workspace repository succeeds', backToRoot.body.ok, true)
+    eq('and is the workspace root again', (await monoHarness.call(ACTIONS.STATUS, { sessionId: SESSION })).body.workspaceIsRepoRoot, true)
   }
 
   console.log('')
