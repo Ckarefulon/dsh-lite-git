@@ -1895,6 +1895,75 @@ async function main() {
     eq('a repository with no remote has no remote branches to offer', quiet.body.remoteBranches, [])
   }
 
+  // --------------------------------- S28: binding modes, real git repos
+
+  section('S28 per-workspace and per-conversation binding against real repositories')
+  {
+    const workspace = join(scratch, 'multi-repo-workspace')
+    const api = join(workspace, 'packages', 'api')
+    const web = join(workspace, 'packages', 'web')
+    await initRepo(api)
+    await put(join(api, 'src', 'server.ts'), 'export const port = 3000\n')
+    await put(join(api, 'a.txt'), 'api\n')
+    await commitAll(api, 'api init')
+    await initRepo(web)
+    await put(join(web, 'src', 'App.tsx'), 'export const App = () => null\n')
+    await commitAll(web, 'web init')
+    const stateDir = join(scratch, 'state-28')
+    const harness = createHarness({ workspacePath: workspace, stateDir })
+    const apiRel = 'packages/api'
+    const webRel = 'packages/web'
+
+    // Default: per workspace. A plain parent directory is not a repository, so
+    // nothing binds until the user picks; the picker lists relative paths.
+    const initial = await harness.call(ACTIONS.STATUS, { sessionId: SESSION })
+    eq('default mode is per workspace', initial.body.mode, 'workspace')
+    eq('a plain workspace with only child repos binds nothing in workspace mode', initial.body.repoRoot, null)
+    eq('candidates carry their workspace-relative path', initial.body.candidates.map((c) => c.relativePath).sort(), [apiRel, webRel])
+    const boundWs = await harness.call(ACTIONS.BIND, { sessionId: SESSION, repoRoot: api })
+    eq('a manual workspace binding succeeds', boundWs.body.ok, true)
+    eq('and reports workspace mode', boundWs.body.mode, 'workspace')
+    eq('status resolves to the chosen workspace repository', (await harness.call(ACTIONS.STATUS, { sessionId: SESSION })).body.repoRoot, api)
+    eq('as a binding', (await harness.call(ACTIONS.STATUS, { sessionId: SESSION })).body.source, 'binding')
+
+    // Switch this workspace to per-conversation: the workspace binding is
+    // cleared, remembered per workspace, and other workspaces are unaffected.
+    const switched = await harness.call(ACTIONS.SET_MODE, { sessionId: SESSION, mode: 'session' })
+    eq('switching to session mode succeeds', switched.body.ok, true)
+    eq('and reports session mode', switched.body.mode, 'session')
+    eq('the workspace-level binding is cleared', (await readState(stateDir, 'bindings.json')).bindings[Object.keys((await readState(stateDir, 'bindings.json')).bindings)[0]], undefined)
+    const afterSwitch = await harness.call(ACTIONS.STATUS, { sessionId: SESSION })
+    eq('the status now reports session mode', afterSwitch.body.mode, 'session')
+    eq('and nothing is bound without a manual pick or content signal', afterSwitch.body.repoRoot, null)
+    eq('the relative candidate paths are still listed', afterSwitch.body.candidates.map((c) => c.relativePath).sort(), [apiRel, webRel])
+
+    // A manual pick in session mode binds only that conversation.
+    const picked = await harness.call(ACTIONS.BIND, { sessionId: SESSION, repoRoot: web })
+    eq('a session pick succeeds', picked.body.ok, true)
+    eq('and reports session mode', picked.body.mode, 'session')
+    eq('status resolves the session repository', (await harness.call(ACTIONS.STATUS, { sessionId: SESSION })).body.repoRoot, web)
+    eq('as a session binding', (await harness.call(ACTIONS.STATUS, { sessionId: SESSION })).body.source, 'binding')
+    const sessionBindings = await readState(stateDir, 'session-bindings.json')
+    eq('the session binding is stored per session id', sessionBindings.bindings[SESSION].repoRoot, web)
+    eq('no workspace binding was written in session mode', Object.keys((await readState(stateDir, 'bindings.json')).bindings).length, 0)
+
+    // Unbinding the session is remembered even though its workspace root is not a repo.
+    const cleared = await harness.call(ACTIONS.BIND, { sessionId: SESSION, repoRoot: null })
+    eq('clearing the session binding works', cleared.body.ok, true)
+    eq('and stays unbound afterwards', (await harness.call(ACTIONS.STATUS, { sessionId: SESSION })).body.repoRoot, null)
+
+    // An invalid mode is refused with a client error.
+    const badMode = await harness.call(ACTIONS.SET_MODE, { sessionId: SESSION, mode: 'bogus' })
+    eq('an unknown mode is refused', badMode.body.error?.code, ERROR_CODES.BAD_REQUEST)
+
+    // A different workspace stays in its own default mode.
+    const otherWorkspace = await freshRepo('multi-repo-other-workspace')
+    const otherHarness = createHarness({ workspacePath: otherWorkspace, stateDir })
+    const otherStatus = await otherHarness.call(ACTIONS.STATUS, { sessionId: SESSION })
+    eq('another workspace keeps the default workspace mode', otherStatus.body.mode, 'workspace')
+    eq('and detects itself as a repository', otherStatus.body.repoRoot, otherWorkspace)
+  }
+
   console.log('')
   console.log(`${checks} checks, ${failures} failures`)
   if (failures > 0) {
