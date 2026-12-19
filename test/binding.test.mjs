@@ -112,6 +112,18 @@ describe('binding modes and session bindings in the store', () => {
     assert.equal(await store.writeSessionBinding('  ', repo, ws), undefined)
   })
 
+  it('distinguishes an explicit unbind (null) from no decision yet (undefined)', async () => {
+    const dir = await tempDir('sessions-null')
+    const store = createStore({}, { stateDir: dir })
+    const ws = join(dir, 'ws')
+    await mkdir(ws, { recursive: true })
+    assert.equal(await store.readSessionBinding('s1'), undefined)
+    assert.equal(await store.writeSessionBinding('s1', null, ws), null)
+    assert.equal(await store.readSessionBinding('s1'), null, 'an explicit unbind is remembered')
+    await store.writeSessionBinding('s1', undefined, ws)
+    assert.equal(await store.readSessionBinding('s1'), undefined, 'forgetting returns to automatic detection')
+  })
+
   it('names the new state files in the shared contract', () => {
     assert.equal(STATE_FILES.MODES, 'modes.json')
     assert.equal(STATE_FILES.SESSION_BINDINGS, 'session-bindings.json')
@@ -351,9 +363,17 @@ describe('handlers: workspace mode versus session mode', () => {
     assert.equal((await call(ACTIONS.STATUS, { sessionId: 's2' })).repoRoot, web)
     assert.equal((await call(ACTIONS.STATUS, { sessionId: 's3' })).repoRoot, null)
 
-    // Clearing the session's choice lets detection answer again.
+    // Unbinding a conversation is an explicit choice: it stays unbound even
+    // though its messages still mention a repository.
     const cleared = await call(ACTIONS.BIND, { sessionId: 's1', repoRoot: null })
     assert.equal(cleared.cleared, true)
+    const afterUnbind = await call(ACTIONS.STATUS, { sessionId: 's1' })
+    assert.equal(afterUnbind.repoRoot, null)
+    assert.equal(afterUnbind.source, 'none')
+    assert.equal(await store.readSessionBinding('s1'), null)
+    // Asking for automatic detection again forgets that decision and detection answers.
+    const auto = await call(ACTIONS.SET_MODE, { sessionId: 's1', mode: 'auto' })
+    assert.equal(auto.mode, 'session')
     const again = await call(ACTIONS.STATUS, { sessionId: 's1' })
     assert.equal(again.repoRoot, api)
     assert.equal(again.source, 'detected')
