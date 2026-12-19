@@ -134,10 +134,20 @@ the unbound picker payload, together with `candidates` carrying `relativePath`.
 `workspaceIsRepoRoot` is `true` when the workspace directory is itself the root of
 the bound repository, compared through `workspaceKey` so two spellings of one
 directory do not read as different ones. It is always present: `false` when
-nothing is bound. The panel greys out its unbind button on `true`, because
-clearing the binding there changes nothing — the next read re-detects the same
-directory — and a press that reports success while changing nothing is worse than
-an inert button. Every action that returns a fresh status carries it too.
+nothing is bound. It no longer disables anything: the panel header shows one
+icon-only **bind** button that opens the bind page for a bound workspace too, and
+when `workspaceIsRepoRoot` is `true` the bind page shows one extra hint line that
+rebinding replaces the workspace-repository binding. Rebinding is a normal
+`bind` with the chosen repository root; picking the same root again is a no-op.
+Every action that returns a fresh status carries the field.
+
+**Scanning a repository workspace.** `status`/`repos` scan with
+`repo.scanRepos(workspace, signal, { descendRoot: true })`: when the workspace
+root is itself a repository, its sub-repositories are listed as candidates too
+(relative paths under the workspace), so the bind page can rebind it to one of
+them. Repositories nested below the root are never descended into, so vendored
+checkouts stay out of the list. `workspaceIsRepoRoot` is recomputed for the
+newly bound root after a rebind.
 
 **`staged` and `partial` are facts about the index, not about the tick.** They
 come straight from `git status` (`index !== '.'`, and `index !== '.' && worktree
@@ -326,7 +336,25 @@ its score reaches `DETECTION_MIN_SCORE` (6) and beats the runner-up by
 Automatic answers are recomputed on each read and never persisted, so a later
 message can change the evidence. Entering session mode clears the workspace's
 `bindings.json` entry and its session bindings; `workspaceIsRepoRoot` stays
-`false` in session mode so unbinding a conversation is always possible.
+`false` in session mode so a conversation-level unbind is always possible.
+
+**The bind page.** In the client, the header carries only the bind icon button
+(`data-lite-git-bindbtn`), the refresh and trash icons and the context button;
+there is no last-fetch line, no mode menu and no auto-detect tag beside the
+repository name. The bind page (`data-lite-git="bind"` when a repository is
+bound, `"picker"` when not) is rendered for an unbound workspace and when the
+bind button is pressed; it starts with the title row, then the mode switch
+(`ModeSwitch`), the mode hint, the rebind hint when `workspaceIsRepoRoot`, and
+the `RepositoryPicker`. A successful `bind` closes the page.
+
+**Hero repository selector.** In session mode the new-conversation row shows a
+repository chip whose menu lists the candidates by relative path. Choosing a
+repository rebuilds the composer draft through `setDraft` so that any earlier
+repository folder chip (from a previous pick, or typed for the same folder) is
+cut out together with its separator space, the new chip sits at offset 0, and
+all other references and quotes are shifted accordingly; the `bind` RPC follows.
+The menu rows use a minimum height and vertical padding so the two-line entries
+are not cramped.
 
 ---
 

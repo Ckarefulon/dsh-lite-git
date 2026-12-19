@@ -101,7 +101,7 @@ right column, guide page
         ↓
 ┌──────────────────────────────────┐
 │ dsh-lite-git  main˅  ↑0 ↓2   │  ← repository / branch (opens the branch menu) / ahead·behind
-│              [Pull] [↻] [🗄] [🔗]  │  ← context button, refresh, trash, unbind
+│              [Pull] [↻] [🗄] [🔗]  │  ← context button, refresh, trash, bind (chain-link icon)
 │ Changes  5 files · 2 ticked [Discard all] │
 │ ☑ M  a.txt                  +3 −1 ↩│  ← click = tick; double-click = diff; ↩ = discard
 │ ☑ M  src/big.ts            +12 −4 ↩│
@@ -134,19 +134,25 @@ right column, guide page
 - **The trash** (🗄) lists entries by time: how long ago, one file or all changes, the file count, `+n −n`, and
   `against abc1234 initial commit`. Click one for its diff, 🗑 at the end of a row deletes it, and "Empty the trash"
   clears them (only the bound repository, or everything with "Show every repository" ticked).
-- **Unbind** (🔗) clears the current binding. **The button is greyed out when the workspace *is* the
-  repository root**: clearing the binding there would only re-detect the same directory on the next read,
-  so the press would report success and change nothing. The tooltip says as much. It stays live when the
-  workspace is somewhere else — a subdirectory of a repository, or a plain folder bound to one by hand.
-  In per-conversation mode unbind applies to **this conversation only**, and it is an explicit "no
-  repository" choice: it stays live even when the workspace is the repository root, and detection does
-  not bind it straight back.
+- **Bind** (the chain-link icon button at the far right): opens the **bind repository page**. The page
+  starts with the **binding mode** (per workspace / per conversation), then the current binding, the
+  repository list and the manual path field; picking a repository or typing a path binds it and returns
+  to the panel. The header carries **only this one bind icon button** — there is no "last fetch" line,
+  no auto-detect tag beside the repository name and no mode menu in the header any more.
+  **A workspace that is itself a Git repository can open this page and be rebound too**: its list shows
+  the workspace itself (`.`) plus the sub-repositories inside it by relative path, and a note under the
+  mode switch says that picking another repository rebinds it to that one. Picking the same repository
+  again changes nothing, and binding back to the workspace itself works as well. "Back" closes the page
+  without changing anything. When the page shows "Unbind" (a binding exists), in per-conversation mode
+  it applies to **this conversation only** and is an explicit "no repository" choice: it stays live even
+  when the workspace is the repository root, and detection does not bind it straight back.
 
 ### Repository binding: per workspace or per conversation
 
-- **The setting is remembered per workspace.** Every workspace starts in "per workspace" mode. Switching
-  to "per conversation" from the Git panel's header button (beside the repository name) or from the
-  top of the unbound picker only affects that workspace and is remembered the next time it is opened.
+- **The setting is remembered per workspace.** Every workspace starts in "per workspace" mode. The mode
+  is switched only at the **top of the bind repository page** (the two buttons "per workspace" / "per
+  conversation"); the header has no switch. Changing it only affects that workspace and is remembered
+  the next time it is opened.
 - **Per workspace** (default) is the original behaviour: one binding for the whole workspace, detected
   automatically when the workspace is itself a repository, or picked from the scanned repository list.
 - **Per conversation** gives each conversation its own binding. Entering this mode clears the
@@ -156,6 +162,9 @@ right column, guide page
   row shows a repository selector to the right of the workspace and Agent preset pickers. It may be
   left on automatic detection; picking a repository inserts a real `@folder/` reference **at the very
   front of the composer draft** (existing text stays after it) and binds the conversation to it.
+  **Picking A and then B removes A's `@` reference and leaves only B** plus the original text and other
+  references (their offsets are recomputed). Menu rows have room to breathe, with the repository name
+  and relative path on two lines.
 - **Detection when nothing was picked** reads only the user's own messages in that conversation
   (`@path` mentions, file or folder paths written in the text, repository names), scores the scanned
   candidate repositories, and chooses one only when it clearly leads. A tie or no signal leaves the
@@ -169,7 +178,7 @@ right column, guide page
 
 Push, pull, fetch and commit are network round trips that can take tens of seconds. While one is in flight the
 context button in the header **turns into a spinner in place**, with a sentence beside it ("Pushing…"),
-the last-fetch line yields its room, and refresh and trash are disabled. Whatever happens — success or
+refresh and trash are disabled. Whatever happens — success or
 failure — the header goes back to normal afterwards. Ticking a file does *not* do this, because it sends no
 request at all: the tick is the panel's own choice about the next commit.
 
@@ -295,7 +304,7 @@ are in [`docs/CONTRACT.md`](./docs/CONTRACT.md).
 
 ```sh
 npm test          # unit + real-git e2e + artifact self-check
-npm run test:e2e  # the real-git suite alone (28 sections building their own fixtures, 452 assertions)
+npm run test:e2e  # the real-git suite alone (28 sections building their own fixtures, 464 assertions)
 npm run check     # artifact self-check alone (catches boot-breaking mistakes without restarting DSH)
 npm run test:live # probe a running DSH (not part of npm test; needs the app running)
 ```
