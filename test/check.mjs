@@ -277,6 +277,8 @@ check('it injects its stylesheet through a findable marker', /data-lite-git-styl
 }
 check('the stylesheet claims the full height of the tab body', /\.lite-git-root\{[^}]*height:100%/.test(client))
 check('the stylesheet declares its own scroll areas, since a tab body has none', /\.lite-git-list\{[^}]*overflow:auto/.test(client) && /\.lite-git-diff\{[^}]*overflow:auto/.test(client))
+// The bind page's title row: the title takes the remaining width, and 返回 is pushed to the right edge.
+check('the bind page title takes the remaining width and the back button is right-aligned', /\.lite-git-bindTitle\{[^}]*flex:1 1 auto/.test(client) && /\.lite-git-bindBack\{[^}]*margin-left:auto/.test(client))
 check(
   'the stylesheet never hard-codes a colour',
   // `color-mix(… var(--token) …)` is allowed: it is how the panel says "this
