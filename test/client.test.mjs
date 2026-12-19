@@ -362,7 +362,7 @@ describe('apply: the slot seats', () => {
     // The right column's two seats, plus the conversation header's utilities —
     // a `list` slot declared by ui-conversation, so the icon has to wait for it
     // the same way it waits for the tab column.
-    assert.deepEqual(waited, ['conversation.session.header.utilities', 'sidebar.right.pane.tab', 'sidebar.right.pane.tab.title'])
+    assert.deepEqual(waited, ['conversation.hero.options', 'conversation.session.header.utilities', 'sidebar.right.pane.tab', 'sidebar.right.pane.tab.title'])
     assert.equal(env.state.slots.length, 0, 'nothing registers before the declaration exists')
   })
 
@@ -403,6 +403,10 @@ describe('apply: the slot seats', () => {
         assert.equal(entry.definition.id, env.exports.HEADER_ICON_ID ?? 'dsh-lite-git/header')
         continue
       }
+      if (entry.definition.name === 'conversation.hero.options') {
+        assert.equal(entry.definition.id, env.exports.HERO_REPO_ID ?? 'dsh-lite-git/hero-repo')
+        continue
+      }
       assert.ok(typeIds.has(entry.definition.key), `${entry.definition.key} is not a registered type id`)
     }
   })
@@ -411,7 +415,7 @@ describe('apply: the slot seats', () => {
     const env = install()
     // One for the dictionaries, three for the tab types, six for the seats, and
     // one for the conversation header's icon.
-    assert.equal(env.state.effects.length, 11)
+    assert.equal(env.state.effects.length, 12)
     for (const entry of env.state.effects) {
       assert.equal(typeof entry.label, 'string')
       assert.ok(entry.label.startsWith('dsh-lite-git: '), entry.label)
