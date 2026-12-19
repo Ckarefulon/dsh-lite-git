@@ -482,3 +482,49 @@ test('pressing automatic detection asks the host to forget the manual choice', a
   assert.deepEqual(calls[0], { action: 'setMode', sessionId: 'session-hero', mode: 'auto' })
   assert.equal(composer.calls.length, 0, 'automatic detection does not touch the draft')
 })
+
+test('workspaceSelectionVisible: a session listed in a workspace is shown, one being moved is hidden', () => {
+  const { workspaceSelectionVisible } = loadBundle().internals
+  const snapshot = {
+    phase: 'ready',
+    items: [
+      { workspaceId: 'w1', path: 'C:/work', sessionIds: ['session-hero', 's-old'] },
+      { workspaceId: 'w2', path: 'C:/other', sessionIds: ['s-other'] },
+    ],
+  }
+  assert.equal(workspaceSelectionVisible(snapshot, 'session-hero'), true, 'the current session belongs to a workspace')
+  assert.equal(workspaceSelectionVisible(snapshot, 's-being-created'), false, 'a session not yet listed is being moved')
+  // No snapshot at all (a composition without the hook): stay visible rather than hide forever.
+  assert.equal(workspaceSelectionVisible(undefined, 'session-hero'), true)
+  assert.equal(workspaceSelectionVisible({ phase: 'loading', items: [] }, 'session-hero'), true, 'nothing listed yet')
+})
+
+test('the selector hides while the hero is moving the draft to another workspace', () => {
+  const snapshot = {
+    phase: 'ready',
+    items: [
+      { workspaceId: 'w1', path: 'C:/work', sessionIds: ['s-old'] },
+      { workspaceId: 'w2', path: 'C:/other', sessionIds: ['s-other'] },
+    ],
+  }
+  const useWorkspaces = (selector) => selector(snapshot)
+  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, false, false, null] })
+  const props = { ...seat.inject('session-hero'), useWorkspaces }
+  // `session-hero` is not in any workspace list: it is being replaced, so nothing from
+  // the old workspace's read is offered.
+  assert.equal(bundle.renderChecked('HeroRepoPicker', seat.component, props), null)
+  // Once the new session is listed, the selector is shown again.
+  const after = {
+    ...snapshot,
+    items: [
+      { workspaceId: 'w1', path: 'C:/work', sessionIds: ['s-old'] },
+      { workspaceId: 'w2', path: 'C:/other', sessionIds: ['s-other', 'session-hero'] },
+    ],
+  }
+  const propsAfter = { ...seat.inject('session-hero'), useWorkspaces: (selector) => selector(after) }
+  // The hook stubs return the seeded state for each render, so re-seed the
+  // ready state before rendering again.
+  bundle.seed(['ready', SESSION_DATA, false, false, null])
+  const tree = bundle.renderChecked('HeroRepoPicker', seat.component, propsAfter)
+  assert.ok(tree !== null && tree.props['data-lite-git-herorepo'] === 'auto')
+})
