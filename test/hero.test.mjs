@@ -1,0 +1,398 @@
+/**
+ * The new-conversation repository selector, the panel's binding-mode switch,
+ * and the @-mention a chosen repository produces.
+ *
+ * Uses the same seven-line React stub as `seats.test.mjs`: hooks are counted
+ * so a hook below an early return is caught, and `useState` seeds let a render
+ * start in the state the host delivers after its first read.
+ *
+ * @module dsh-lite-git/test/hero
+ */
+
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+
+function loadBundle(seeds = [], options = {}) {
+  let stateIndex = 0
+  let initial = seeds
+  let hookLog = null
+  const styleElements = []
+  globalThis.window = globalThis
+  globalThis.document = {
+    createElement: (tag) => ({ tag, style: {}, setAttribute() {}, appendChild() {}, remove() {} }),
+    querySelector: (selector) => styleElements.find((el) => el.selector === selector) ?? null,
+    head: { appendChild: (el) => styleElements.push(el) },
+    body: { appendChild() {}, removeChild() {} },
+  }
+  let registered = null
+  globalThis.__ModuleLoader__ = {
+    load: (spec) => {
+      registered = spec
+    },
+  }
+  const require = (name) => {
+    if (name === 'react') {
+      const record = () => {
+        if (hookLog !== null) hookLog.push(1)
+      }
+      return {
+        createElement: (type, props, ...children) => ({ type, props, children }),
+        useState: (fallback) => {
+          record()
+          const value = stateIndex < initial.length ? initial[stateIndex] : fallback
+          stateIndex += 1
+          return [value, () => {}]
+        },
+        useRef: (initialRef) => {
+          record()
+          return { current: initialRef }
+        },
+        useEffect: () => {
+          record()
+        },
+        useCallback: (fn) => {
+          record()
+          return fn
+        },
+        useMemo: (fn) => {
+          record()
+          return fn()
+        },
+        useContext: (value) => {
+          record()
+          return value
+        },
+        Fragment: 'Fragment',
+      }
+    }
+    throw new Error(`unexpected require: ${name}`)
+  }
+  const factory = new Function('window', 'document', 'navigator', 'globalThis', 'require', 'fetch', source)
+  factory(globalThis, globalThis.document, globalThis.navigator, globalThis, require, options.fetch ?? (async () => ({ status: 200, json: async () => ({ ok: true }) })))
+  assert.ok(registered !== null, 'the bundle registered itself')
+  const bundle = registered.factory(require)
+  const counts = new Map()
+  const renderChecked = (label, component, props) => {
+    hookLog = []
+    const tree = component(props)
+    const count = hookLog.length
+    hookLog = null
+    const first = counts.get(label)
+    if (first === undefined) counts.set(label, count)
+    else if (first !== count) throw new Error(`${label} called ${count} hooks on this render and ${first} on the previous one`)
+    return tree
+  }
+  const seed = (next) => {
+    initial = next
+    stateIndex = 0
+  }
+  return { internals: bundle.internals, apply: bundle.apply, renderChecked, seed }
+}
+
+function walk(node, visit) {
+  if (node === null || node === undefined) return
+  if (Array.isArray(node)) {
+    for (const child of node) walk(child, visit)
+    return
+  }
+  if (typeof node !== 'object') return
+  visit(node)
+  for (const child of node.children ?? []) walk(child, visit)
+}
+
+function find(tree, predicate) {
+  let hit = null
+  walk(tree, (node) => {
+    if (hit === null && predicate(node)) hit = node
+  })
+  return hit
+}
+
+function findAll(tree, predicate) {
+  const hits = []
+  walk(tree, (node) => {
+    if (predicate(node)) hits.push(node)
+  })
+  return hits
+}
+
+function textOf(node) {
+  if (node === null || node === undefined) return ''
+  if (typeof node === 'string') return node
+  if (typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  return (node.children ?? []).map(textOf).join('')
+}
+
+const attrs = (name) => (node) => node.props !== undefined && node.props[name] !== undefined
+
+const t = (key, params) => (params === undefined ? key : `${key}${JSON.stringify(params)}`)
+
+function createCtx(services = {}) {
+  const seats = []
+  const ctx = {
+    slots: {
+      inject: (_name, factoryFn) => {
+        const result = factoryFn()
+        for (const seat of Array.isArray(result) ? result : [result]) if (seat !== null && typeof seat === 'object' && typeof seat.name === 'string') seats.push({ ...seat })
+        return () => {}
+      },
+      register: (definition, component) => {
+        seats.push({ ...definition, component })
+        return () => {}
+      },
+    },
+    locale: { register: () => () => {}, bind: () => (key) => key },
+    sidebarRightTabs: { register: () => () => {} },
+    sidebarRight: { openTabIn() {}, openResourceIn() {}, closeIn() {}, tabsIn: () => [] },
+    effect: (callback) => {
+      const disposer = callback()
+      return typeof disposer === 'function' ? disposer : () => {}
+    },
+    inject: (_deps, callback) => {
+      callback(ctx)
+      return () => {}
+    },
+    get: (name, fallback) => (Object.prototype.hasOwnProperty.call(services, name) ? services[name] : fallback),
+  }
+  return { ctx, seats }
+}
+
+// --------------------------------------------------------------- pure helpers
+
+test('repository mentions: workspace-relative, quoted when needed, absolute outside', () => {
+  const bundle = loadBundle()
+  const { repositoryMention, repositoryReference } = bundle.internals
+  assert.deepEqual(repositoryMention('/work/packages/api', '/work', 'packages/api'), { mention: '@packages/api/', label: 'api' })
+  assert.deepEqual(repositoryMention('C:\\work\\packages\\web', 'C:\\work', 'packages/web'), { mention: '@packages/web/', label: 'web' })
+  // A space in the folder: the built-in composer quotes such paths, with the slash inside the quote.
+  assert.equal(repositoryMention('/work/packages/my api', '/work', 'packages/my api').mention, '@"packages/my api/')
+  // Workspace root as the repository: absolute path.
+  assert.equal(repositoryMention('/work', '/work', '.').mention, '@/work/')
+  // Repository outside the workspace: absolute path, with the drive slash normalized.
+  assert.equal(repositoryMention('C:\\other\\repo', 'C:\\work', '../other/repo').mention, '@C:/other/repo/')
+
+  const ref = repositoryReference('/work/packages/api', '/work', 'packages/api')
+  assert.deepEqual(ref, { source: 'reference', ref: '@packages/api/', label: 'api/', appearance: 'folder', clipboardText: '@packages/api/' })
+  // A relativePath missing from the payload falls back to comparing the two absolute paths.
+  assert.equal(repositoryReference('C:\\work\\packages\\api', 'C:\\work', undefined).ref, '@packages/api/')
+  // Characters the composer cannot represent give no reference rather than a broken one.
+  assert.equal(repositoryReference('/work/bad"name', '/work', 'bad"name'), null)
+})
+
+// ---------------------------------------------------------------- mode switch
+
+test('ModeSwitch: two buttons, the active one pressed, pressing the other asks for the change', () => {
+  const bundle = loadBundle()
+  const { ModeSwitch } = bundle.internals
+  const asked = []
+  const workspace = ModeSwitch({ mode: 'workspace', busy: false, t, onMode: (mode) => asked.push(mode) })
+  const ws = find(workspace, attrs('data-lite-git-modebtn'))
+  assert.equal(workspace.props['data-lite-git-mode'], 'workspace')
+  const buttons = findAll(workspace, attrs('data-lite-git-modebtn'))
+  assert.deepEqual(buttons.map((b) => b.props['data-lite-git-modebtn']), ['workspace', 'session'])
+  assert.equal(buttons[0].props['aria-pressed'], 'true')
+  assert.equal(buttons[1].props['aria-pressed'], 'false')
+  assert.equal(buttons[0].props.onClick, undefined, 'pressing the active mode does nothing')
+  buttons[1].props.onClick()
+  assert.deepEqual(asked, ['session'])
+
+  const session = ModeSwitch({ mode: 'session', busy: false, t, onMode: (mode) => asked.push(mode) })
+  const sbuttons = findAll(session, attrs('data-lite-git-modebtn'))
+  assert.equal(sbuttons[1].props['aria-pressed'], 'true')
+  assert.equal(sbuttons[1].props.onClick, undefined)
+  sbuttons[0].props.onClick()
+  assert.deepEqual(asked, ['session', 'workspace'])
+  assert.ok(ws !== undefined)
+})
+
+// -------------------------------------------------------------------- picker
+
+test('RepositoryPicker lists repositories by name and workspace-relative path, keeping the absolute path in the title', () => {
+  const bundle = loadBundle()
+  const { RepositoryPicker } = bundle.internals
+  const picked = []
+  const tree = RepositoryPicker({
+    candidates: [
+      { path: 'C:/work/packages/api', name: 'api', relativePath: 'packages/api', isWorkspaceRoot: false },
+      { path: 'C:/work', name: 'work', relativePath: '.', isWorkspaceRoot: true },
+    ],
+    truncated: false,
+    scanning: false,
+    pathInput: '',
+    t,
+    bound: null,
+    onPick: (path) => picked.push(path),
+    onPath: () => {},
+    onPathChange: () => {},
+    onRescan: () => {},
+    onUnbind: () => {},
+  })
+  const rows = findAll(tree, attrs('data-lite-git-candidate'))
+  assert.deepEqual(rows.map((row) => row.props['data-lite-git-candidate']), ['C:/work/packages/api', 'C:/work'])
+  const rels = findAll(tree, attrs('data-lite-git-candidate-rel')).map((node) => textOf(node))
+  assert.deepEqual(rels, ['packages/api', '.'])
+  const names = findAll(tree, (node) => node.props?.className === 'lite-git-candidateName').map((node) => textOf(node))
+  assert.deepEqual(names, ['api', 'work'])
+  const pathSpan = find(tree, (node) => node.props?.className === 'lite-git-candidatePath')
+  assert.equal(pathSpan.props.title, 'C:/work/packages/api')
+  rows[0].props.onClick()
+  assert.deepEqual(picked, ['C:/work/packages/api'])
+})
+
+// ------------------------------------------------------------- hero selector
+
+const SESSION_DATA = {
+  workspacePath: 'C:/work',
+  mode: 'session',
+  repoRoot: null,
+  source: 'none',
+  candidates: [
+    { path: 'C:/work/packages/api', name: 'api', relativePath: 'packages/api', isWorkspaceRoot: false },
+    { path: 'C:/work/packages/web', name: 'web', relativePath: 'packages/web', isWorkspaceRoot: false },
+  ],
+  scanTruncated: false,
+}
+
+/** A fake composer shell recording what the selector writes into the draft. */
+function fakeComposer(options = {}) {
+  const calls = []
+  const shell = {
+    canInsertReferences: () => options.canInsert ?? true,
+    draftSnapshot: options.draft ?? { text: '', references: [] },
+    caretSpan: () => options.caret ?? { start: 0, end: 0 },
+    addReferences: (refs) => {
+      calls.push(['addReferences', refs])
+      return true
+    },
+    setDraft: (next) => calls.push(['setDraft', next]),
+    focus: () => calls.push(['focus']),
+  }
+  const sessions = { binding: (id) => (id === 'session-hero' ? { ctx: {} } : undefined) }
+  const conversation = { input: { for: () => shell } }
+  return { calls, services: { sessions, conversation } }
+}
+
+function renderHero(options = {}) {
+  const calls = []
+  const fetch = options.fetch ?? (async (_path, init) => {
+    calls.push(JSON.parse(init.body))
+    return { status: 200, json: async () => ({ ok: true, repoRoot: 'C:/work/packages/api', bound: true }) }
+  })
+  // Reload with a fetch that records calls.
+  const seeded = loadBundle([...options.seeds], { fetch })
+  const { ctx: fresh, seats } = createCtx(options.services)
+  seeded.apply(fresh)
+  const seat = seats.find((row) => row.name === 'conversation.hero.options')
+  assert.ok(seat !== undefined, 'the selector registers into conversation.hero.options')
+  const props = seat.inject('session-hero')
+  return { bundle: seeded, seat, props, calls }
+}
+
+test('HeroRepoPicker is registered to the right of the preset, for a session, and renders nothing before its read', () => {
+  const bundle = loadBundle()
+  const { ctx, seats } = createCtx()
+  bundle.apply(ctx)
+  const seat = seats.find((row) => row.name === 'conversation.hero.options')
+  assert.equal(seat.id, 'dsh-lite-git/hero-repo')
+  assert.equal(seat.locale, 'dsh-lite-git')
+  assert.equal(typeof seat.inject, 'function')
+  const props = seat.inject('session-1')
+  assert.equal(props.sessionId, 'session-1')
+  assert.equal(typeof props.t, 'function')
+  assert.equal(props.ctx, ctx)
+  // Before the read completes (phase 'idle'): nothing is drawn. The default
+  // hook stubs report the fallback of every useState, which is 'idle'.
+  assert.equal(bundle.renderChecked('HeroRepoPicker', seat.component, props), null)
+})
+
+test('HeroRepoPicker stays hidden in a workspace that binds repositories per workspace', () => {
+  const { bundle, seat } = renderHero({ seeds: ['ready', { ...SESSION_DATA, mode: 'workspace', repoRoot: 'C:/work' }, false, false, null] })
+  const tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+  assert.equal(tree, null)
+})
+
+test('HeroRepoPicker shows an automatic chip, and its menu lists repositories by relative path', () => {
+  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, true, false, null] })
+  // phase 'ready', data, open, busy, notice
+  bundle.seed(['ready', SESSION_DATA, false, false, null])
+  const chipTree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+  assert.equal(chipTree.props['data-lite-git-herorepo'], 'auto')
+  const chip = find(chipTree, (node) => node.props?.className === 'lite-git-heroChip')
+  assert.ok(textOf(chip).includes('hero.repoAuto'), 'unbound chip says it will auto-detect')
+
+  bundle.seed(['ready', SESSION_DATA, true, false, null])
+  const menuTree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+  const picks = findAll(menuTree, attrs('data-lite-git-herorepopick'))
+  assert.deepEqual(picks.map((node) => node.props['data-lite-git-herorepopick']), ['', 'packages/api', 'packages/web'])
+  const rels = findAll(menuTree, attrs('data-lite-git-heroreporel')).map((node) => textOf(node))
+  assert.deepEqual(rels, ['packages/api', 'packages/web'])
+})
+
+test('choosing a repository binds this session and puts a folder @-reference at the very front of the draft', async () => {
+  const composer = fakeComposer({
+    draft: {
+      text: 'please fix the bug',
+      references: [{ source: 'reference', ref: '@packages/web/README.md', label: 'README.md', appearance: 'file', clipboardText: '@packages/web/README.md', offset: 11, length: 24 }],
+      quotes: [{ offset: 0, length: 6, text: 'please', summary: { label: 'q' } }],
+    },
+    caret: { start: 18, end: 18 },
+  })
+  const { bundle, seat, calls } = renderHero({ seeds: ['ready', SESSION_DATA, true, false, null], services: composer.services })
+  const tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+  const apiRow = find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/api')
+  assert.ok(apiRow !== undefined)
+  apiRow.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  // The draft was rebuilt with the chip first, everything else shifted right.
+  const set = composer.calls.find((entry) => entry[0] === 'setDraft')
+  assert.ok(set !== undefined, 'setDraft was called')
+  const chip = '@packages/api/'
+  const shift = chip.length + 1
+  assert.equal(set[1].text, `${chip} please fix the bug`)
+  assert.deepEqual(set[1].references[0], { source: 'reference', ref: chip, label: 'api/', appearance: 'folder', clipboardText: chip, offset: 0, length: chip.length })
+  assert.equal(set[1].references[1].offset, 11 + shift)
+  assert.equal(set[1].references[1].ref, '@packages/web/README.md')
+  assert.equal(set[1].quotes[0].offset, shift)
+
+  // The host was asked to bind this session to that repository.
+  assert.deepEqual(calls.at(-1), { action: 'bind', sessionId: 'session-hero', repoRoot: 'C:/work/packages/api' })
+})
+
+test('choosing a repository with an empty draft inserts the chip through the composer’s own addReferences', async () => {
+  const composer = fakeComposer({ draft: { text: '', references: [] }, caret: { start: 0, end: 0 } })
+  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, true, false, null], services: composer.services })
+  const tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+  const webRow = find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/web')
+  webRow.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const added = composer.calls.find((entry) => entry[0] === 'addReferences')
+  assert.ok(added !== undefined)
+  assert.equal(added[1][0].clipboardText, '@packages/web/')
+  assert.equal(added[1][0].appearance, 'folder')
+  assert.ok(composer.calls.some((entry) => entry[0] === 'focus'))
+})
+
+test('pressing automatic detection asks the host to forget the manual choice', async () => {
+  const composer = fakeComposer()
+  const calls = []
+  const fetch = async (_path, init) => {
+    calls.push(JSON.parse(init.body))
+    return { status: 200, json: async () => ({ ok: true, workspacePath: 'C:/work', mode: 'session', repoRoot: null, source: 'none', candidates: SESSION_DATA.candidates }) }
+  }
+  const { bundle, seat } = renderHero({
+    seeds: ['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'binding' }, true, false, null],
+    services: composer.services,
+    fetch,
+  })
+  const tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+  const noneRow = find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === '')
+  noneRow.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(calls[0], { action: 'setMode', sessionId: 'session-hero', mode: 'auto' })
+  assert.equal(composer.calls.length, 0, 'automatic detection does not touch the draft')
+})
