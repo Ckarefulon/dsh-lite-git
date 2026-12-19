@@ -549,11 +549,12 @@ test('the header says so, with a spinner, while push or fetch is running', () =>
   }
 
   // Idle: the context button is a button, wearing the branch's label, and the
-  // panel says when it last fetched.
+  // header no longer carries a "last fetch" line.
   const idle = render(null)
   assert.ok(findAttr(idle, 'data-lite-git-context') !== null, 'the context button is rendered when nothing is running')
   assert.equal(findAttr(idle, 'data-lite-git-busy'), null, 'and there is no spinner')
-  assert.ok(findAttr(idle, 'data-lite-git-lastfetch') !== null, 'the last-fetch line is shown')
+  assert.equal(findAttr(idle, 'data-lite-git-lastfetch'), null, 'there is no last-fetch line in the header')
+  assert.equal(findAttr(idle, 'data-lite-git-lastFetch'), null, 'not even a span with that class')
 
   // A text walker, because there is no shared one in this file.
   const textOfNode = (node) => {
@@ -582,7 +583,7 @@ test('the header says so, with a spinner, while push or fetch is running', () =>
     assert.equal(spinner.props.role, 'status', 'it is announced as status rather than decoration')
     assert.equal(textOfNode(spinner).trim(), sentence, `${busy} wears a sentence naming it`)
     assert.equal(findAttr(tree, 'data-lite-git-context'), null, 'and the button it replaces is gone')
-    assert.equal(findAttr(tree, 'data-lite-git-lastfetch'), null, 'the last-fetch line yields the room to the spinner')
+    assert.equal(findAttr(tree, 'data-lite-git-lastfetch'), null, 'there is still no last-fetch line')
     // The spinner has to actually spin, and it has to coexist with the sentence:
     // the slot holds the rotating arc *and* the text, not one or the other.
     // `LoadingGlyph` is a component, so this stub can see it as a child whose
@@ -609,7 +610,7 @@ test('the header says so, with a spinner, while push or fetch is running', () =>
   assert.equal(busyLabel(null, t), '')
 })
 
-test('the unbind button greys out when the workspace is the repository itself', () => {
+test('the header has one icon-only bind button, never a mode menu, a mode tag or a last-fetch line', () => {
   const bundle = loadBundle()
   const { ctx, seats } = createCtx()
   bundle.apply(ctx)
@@ -657,29 +658,34 @@ test('the unbind button greys out when the workspace is the repository itself', 
   // `IconButton` carries its attributes through `props.attrs`, and this stub
   // does not descend into components, so both spellings have to be read.
   const attr = (node, name) => node?.props?.[name] ?? node?.props?.attrs?.[name]
-  const findRebind = (tree) => find(tree, (node) => attr(node, 'data-lite-git-rebind') !== undefined)
+  const findBind = (tree) => find(tree, (node) => attr(node, 'data-lite-git-bindbtn') !== undefined)
 
   const render = (workspaceIsRepoRoot) => {
     bundle.seed([status(workspaceIsRepoRoot), 'ready', null, null, null])
     return bundle.renderChecked('GitBody', body.component, { ...props, t })
   }
 
-  // Workspace is a subdirectory of the repository: clearing the binding is
-  // meaningful, so the button is live.
-  const bound = findRebind(render(false))
-  assert.ok(bound !== null, 'the unbind button is rendered')
-  assert.equal(attr(bound, 'data-lite-git-rebind'), 'bound')
-  assert.equal(bound.props.disabled, false, 'it can be pressed when a binding could be cleared')
-  assert.equal(bound.props.label, '换绑仓库')
-
-  // Workspace *is* the repository root: the next read re-detects the same
-  // repository, so the unbind would succeed and change nothing. Greyed out, with
-  // a title that says why rather than leaving the user to guess.
-  const here = findRebind(render(true))
-  assert.ok(here !== null, 'the button is still rendered')
-  assert.equal(attr(here, 'data-lite-git-rebind'), 'here')
-  assert.equal(here.props.disabled, true, 'it is inert when clearing the binding could do nothing')
-  assert.equal(here.props.label, '这个工作区本身就是仓库，不用解绑')
+  for (const isRoot of [false, true]) {
+    const tree = render(isRoot)
+    const button = findBind(tree)
+    assert.ok(button !== null, 'the bind button is rendered')
+    // The stub does not descend into components, so render the IconButton
+    // element it found to read the host <button> it builds.
+    const host = typeof button.type === 'function' ? button.type({ ...button.props, children: button.children }) : button
+    assert.ok(host.props.className.includes('lite-git-iconBtn'), 'with the header icon-button chrome')
+    assert.equal(host.props.title, '绑定仓库')
+    assert.equal(button.props.disabled, false, `enabled (workspaceIsRepoRoot=${isRoot})`)
+    // Icon only: its content is the LinkGlyph element, no text node.
+    const content = ([]).concat(host.children ?? []).flat().filter((child) => child !== null && child !== undefined && child !== false)
+    assert.equal(content.length, 1)
+    assert.equal(typeof content[0].type, 'function', 'the content is the link glyph component, not a label')
+    // The header no longer carries the old unbind button, the mode menu or a mode tag.
+    assert.equal(find(tree, (node) => attr(node, 'data-lite-git-rebind') !== undefined), null, 'no unbind button in the header')
+    assert.equal(find(tree, (node) => attr(node, 'data-lite-git-modemenu') !== undefined), null, 'no mode menu button in the header')
+    assert.equal(find(tree, (node) => attr(node, 'data-lite-git-mode-tag') !== undefined), null, 'no mode tag beside the repository name')
+    assert.equal(find(tree, (node) => attr(node, 'data-lite-git-lastfetch') !== undefined), null, 'no last-fetch line')
+    assert.equal(find(tree, (node) => node.props?.className === 'lite-git-lastFetch'), null, 'no last-fetch element')
+  }
 })
 
 test('the diff tab hands the file to a program, and the menu offers the ones the host listed', () => {

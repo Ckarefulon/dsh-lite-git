@@ -256,6 +256,10 @@ function createPanel(options = {}) {
 
   const answer = async (action, body) => {
     calls.push(action)
+    if (typeof options.answer === 'function') {
+      const custom = options.answer(action, body, statusFields)
+      if (custom !== undefined) return custom
+    }
     if (action === 'status') return status()
     if (action === 'push') {
       const firstPush = statusFields.branch.upstream === null
@@ -374,6 +378,7 @@ function createPanel(options = {}) {
     repo,
     summaryValue,
     runtime,
+    statusFields,
     /** The context button's visible label, e.g. Publish, Push or Fetch. */
     contextLabel() {
       const button = runtime.elements().find((host) => host.props['data-lite-git-context'] !== undefined)
@@ -856,4 +861,112 @@ test('everything left is ticked again after a commit', async () => {
 
   // b.txt is the only change left, and it is not excluded any more.
   assert.deepEqual(panel.ticked(), ['b.txt'])
+})
+
+// ---------------------------------------------------------- the bind page
+
+test('the header bind icon opens the bind page at its top; the mode switch lives there and picking a repository rebinds', async () => {
+  const candidates = [
+    { path: 'C:/work/repo', name: 'repo', relativePath: '.', isWorkspaceRoot: true },
+    { path: 'C:/work/repo/packages/api', name: 'api', relativePath: 'packages/api', isWorkspaceRoot: false },
+  ]
+  const panel = createPanel({
+    status: { mode: 'workspace', workspaceIsRepoRoot: true, candidates, scanTruncated: false },
+    answer: (action, body, fields) => {
+      if (action === 'bind') {
+        fields.repoRoot = body.repoRoot
+        fields.repoName = body.repoRoot.split('/').at(-1)
+        fields.workspaceIsRepoRoot = body.repoRoot === 'C:/work/repo'
+        return { bound: true, repoRoot: body.repoRoot, mode: fields.mode ?? 'workspace' }
+      }
+      if (action === 'setMode') {
+        fields.mode = body.mode
+        if (body.mode === 'session') fields.repoRoot = null
+        return { workspacePath: 'C:/work', mode: body.mode }
+      }
+      return undefined
+    },
+  })
+  await panel.mount()
+  const host = (name) => panel.runtime.elements().find((node) => node.props?.[name] !== undefined)
+  const text = (node) => {
+    if (node === null || node === undefined) return ''
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(text).join('')
+    if (node.kind === 'text') return node.text
+    return (node.children ?? []).map(text).join('')
+  }
+  assert.ok(host('data-lite-git-panel') !== undefined || host('data-lite-git')?.props['data-lite-git'] === 'panel')
+  // Bound panel: a bind icon button in the header, no mode menu, no mode tag, no last-fetch line.
+  const bindButton = host('data-lite-git-bindbtn')
+  assert.ok(bindButton !== undefined, 'the header bind button is rendered')
+  assert.equal(bindButton.props.disabled, false, 'live even when the workspace itself is the repository')
+  assert.equal(bindButton.props.title, '绑定仓库')
+  assert.equal(host('data-lite-git-lastfetch'), undefined, 'no last-fetch line')
+  assert.equal(host('data-lite-git-modemenu'), undefined, 'no mode menu in the header')
+  assert.equal(host('data-lite-git-mode-tag'), undefined, 'no mode tag beside the repository name')
+  assert.equal(host('data-lite-git-pickmode'), undefined, 'no mode popover')
+
+  // Press it: the bind page opens at its top, starting with the mode switch,
+  // followed by the rebind note for a workspace that is itself a repository.
+  await panel.runtime.pump('before open')
+  bindButton.props.onClick()
+  await panel.runtime.pump('bind page open')
+  const page = host('data-lite-git')
+  assert.equal(page.props['data-lite-git'], 'bind', 'the bind page is shown')
+  const modeRow = host('data-lite-git-mode')
+  assert.ok(modeRow !== undefined, 'the mode switch is at the top of the bind page')
+  assert.equal(modeRow.props['data-lite-git-mode'], 'workspace')
+  const note = host('data-lite-git-rebindnote')
+  assert.ok(note !== undefined, 'the rebind hint is shown when the workspace itself is the repository')
+  assert.ok(text(note).includes('换绑'))
+  // The page starts with the title, then the mode switch: nothing above them.
+  const root = panel.runtime.elements().find((node) => node.props?.className === 'lite-git-root')
+  const top = root.children.filter((child) => child !== null && child !== undefined)
+  assert.ok(top[0].props.className.includes('lite-git-bindHead'), 'the title row is the first thing on the page')
+  assert.equal(top[1].props.className, 'lite-git-modeRow', 'the mode switch is directly under it')
+
+  // Switch to per-conversation binding from the top of the page: the host
+  // records the mode and clears the binding; the page stays on the bind page
+  // and now explains the session mode.
+  const sessionBtn = panel.runtime.elements().find((node) => node.props?.['data-lite-git-modebtn'] === 'session')
+  sessionBtn.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await panel.runtime.pump('mode switched')
+  assert.ok(panel.calls.includes('setMode'), 'setMode was sent')
+  assert.equal(host('data-lite-git-rebindnote'), undefined, 'no rebind note once the workspace binding is cleared')
+  assert.ok(host('data-lite-git-session-unbound') !== undefined, 'the conversation is unbound and says so')
+
+  // Switch back to per-workspace from the page top and pick another repository.
+  const wsBtn = panel.runtime.elements().find((node) => node.props?.['data-lite-git-modebtn'] === 'workspace')
+  wsBtn.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await panel.runtime.pump('mode back')
+  // Status now resolves the workspace repository again (answer returns fields).
+  panel.statusFields.repoRoot = 'C:/work/repo'
+  const api = panel.runtime.elements().find((node) => node.props?.['data-lite-git-candidate'] === 'C:/work/repo/packages/api')
+  assert.ok(api !== undefined, 'the sub-repository is offered for rebinding')
+  api.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await panel.runtime.pump('rebound')
+  assert.ok(panel.calls.includes('bind'), 'bind was sent')
+  assert.equal(host('data-lite-git')?.props['data-lite-git'], 'panel', 'the panel is back after binding')
+  assert.equal(host('data-lite-git-bindback'), undefined, 'no back button on the normal panel')
+})
+
+test('the rebind note is only for a workspace that is itself the repository; a subdirectory rebind has none', async () => {
+  const candidates = [{ path: 'C:/work/repo', name: 'repo', relativePath: 'packages/repo', isWorkspaceRoot: false }]
+  const panel = createPanel({ status: { mode: 'workspace', workspaceIsRepoRoot: false, candidates, scanTruncated: false } })
+  await panel.mount()
+  const host = (name) => panel.runtime.elements().find((node) => node.props?.[name] !== undefined)
+  await panel.runtime.pump('before open')
+  host('data-lite-git-bindbtn').props.onClick()
+  await panel.runtime.pump('bind page open')
+  assert.equal(host('data-lite-git').props['data-lite-git'], 'bind')
+  assert.equal(host('data-lite-git-rebindnote'), undefined, 'no extra hint when the workspace is not the repository root')
+  // Back returns to the panel without changing anything.
+  host('data-lite-git-bindback').props.onClick()
+  await panel.runtime.pump('back')
+  assert.equal(host('data-lite-git').props['data-lite-git'], 'panel')
+  assert.deepEqual(panel.calls.filter((action) => action !== 'status'), [], 'going back sends no mutation')
 })

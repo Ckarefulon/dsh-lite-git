@@ -183,6 +183,54 @@ test('repository mentions: workspace-relative, quoted when needed, absolute outs
   assert.equal(repositoryReference('/work/bad"name', '/work', 'bad"name'), null)
 })
 
+test('repositoryMentions lists every candidate plus the bound repository, as refs the draft can carry', () => {
+  const { repositoryMentions } = loadBundle().internals
+  const mentions = repositoryMentions(
+    'C:/work',
+    [
+      { path: 'C:/work/packages/api', name: 'api', relativePath: 'packages/api' },
+      { path: 'C:/work/packages/my web', name: 'my web', relativePath: 'packages/my web' },
+    ],
+    'C:/elsewhere/tool',
+  )
+  assert.deepEqual([...mentions].sort(), ['@"packages/my web/', '@C:/elsewhere/tool/', '@packages/api/'].sort())
+})
+
+test('stripRepositoryReferences removes earlier repository chips with their separator space and keeps everything else', () => {
+  const { stripRepositoryReferences } = loadBundle().internals
+  const mentions = new Set(['@packages/api/', '@packages/web/'])
+  const chipA = { source: 'reference', ref: '@packages/api/', label: 'api/', appearance: 'folder', clipboardText: '@packages/api/', offset: 0, length: 14 }
+  const file = { source: 'reference', ref: '@packages/web/README.md', label: 'README.md', appearance: 'file', clipboardText: '@packages/web/README.md', offset: 15, length: 24 }
+  const quote = { offset: 40, length: 6, text: 'please', summary: { label: 'q' } }
+  const draft = { text: '@packages/api/ please fix @packages/web/README.md and this', references: [chipA, file], quotes: [quote] }
+
+  // A → B: only A's chip goes, the following space with it, and the other
+  // reference/quote offsets move left by exactly what was cut.
+  const stripped = stripRepositoryReferences(draft, mentions)
+  assert.equal(stripped.changed, true)
+  assert.equal(stripped.draft.text, 'please fix @packages/web/README.md and this')
+  assert.equal(stripped.draft.references.length, 1)
+  assert.equal(stripped.draft.references[0].offset, 15 - 15)
+  assert.equal(stripped.draft.references[0].ref, '@packages/web/README.md')
+  assert.equal(stripped.draft.quotes[0].offset, 40 - 15)
+
+  // Two repository chips in a row (a manual + an old pick): both go.
+  const chipB = { ...chipA, ref: '@packages/web/', label: 'web/', clipboardText: '@packages/web/', offset: 15, length: 14 }
+  const twice = stripRepositoryReferences({ text: '@packages/api/ @packages/web/ hello', references: [chipA, chipB] }, mentions)
+  assert.equal(twice.draft.text, 'hello')
+  assert.deepEqual(twice.draft.references, [])
+
+  // No repository chip present: unchanged, and nothing to rebuild.
+  const untouched = stripRepositoryReferences({ text: 'hello', references: [file], quotes: [quote] }, mentions)
+  assert.equal(untouched.changed, false)
+  assert.equal(untouched.draft.text, 'hello')
+  assert.equal(untouched.draft.references[0], file)
+
+  // A file chip whose ref happens to be under a repository folder is NOT a folder chip.
+  const under = stripRepositoryReferences({ text: '@packages/web/README.md hi', references: [file] }, mentions)
+  assert.equal(under.changed, false)
+})
+
 // ---------------------------------------------------------------- mode switch
 
 test('ModeSwitch: two buttons, the active one pressed, pressing the other asks for the change', () => {
@@ -481,6 +529,143 @@ test('pressing automatic detection asks the host to forget the manual choice', a
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.deepEqual(calls[0], { action: 'setMode', sessionId: 'session-hero', mode: 'auto' })
   assert.equal(composer.calls.length, 0, 'automatic detection does not touch the draft')
+})
+
+/**
+ * A fake composer shell that keeps its draft the way the real one does, so a
+ * second pick sees what the first pick wrote. `addReferences` appends at the
+ * caret, which is the end of the text after `setDraft` (restoreDraft selects
+ * the end), and like the real editor it inserts a separator space before a
+ * chip that follows text and one after every chip.
+ */
+function statefulComposer(initial = '') {
+  let draft = { text: initial, references: [] }
+  let caret = initial.length
+  const writes = []
+  const normalize = (input) => {
+    if (typeof input === 'string') return { text: input, references: [] }
+    return { text: input.text, references: [...(input.references ?? [])], ...(input.quotes === undefined ? {} : { quotes: input.quotes }), ...(input.command === undefined ? {} : { command: input.command }) }
+  }
+  const shell = {
+    canInsertReferences: () => true,
+    get draftSnapshot() {
+      return { text: draft.text, references: draft.references.map((item) => ({ ...item })), ...(draft.quotes === undefined ? {} : { quotes: draft.quotes }) }
+    },
+    caretSpan: () => ({ start: caret, end: caret }),
+    addReferences: (refs) => {
+      let text = draft.text
+      const at = caret
+      let before = text.slice(0, at)
+      const after = text.slice(at)
+      let insert = ''
+      if (before !== '' && !/\s$/u.test(before)) insert += ' '
+      const references = draft.references.map((item) => ({ ...item }))
+      for (const ref of refs) {
+        const offset = before.length + insert.length
+        references.push({ ...ref, offset, length: ref.clipboardText.length })
+        insert += `${ref.clipboardText} `
+      }
+      draft = { text: before + insert + after, references }
+      caret = (before + insert).length
+      writes.push(['addReferences', refs])
+      return true
+    },
+    setDraft: (input) => {
+      draft = normalize(input)
+      caret = draft.text.length
+      writes.push(['setDraft', input])
+    },
+    focus: () => writes.push(['focus']),
+  }
+  return { shell, writes, draft: () => draft }
+}
+
+test('picking A and then B leaves only B in the draft, whichever way the first pick was written', async () => {
+  // Case 1: the draft already had text, so both picks go through setDraft.
+  {
+    const composer = statefulComposer('please fix the bug')
+    const sessions = { binding: () => ({ ctx: {} }) }
+    const services = { sessions, conversation: { input: { for: () => composer.shell, shellFor: () => composer.shell } } }
+    const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, 'session-hero', true, false, null], services })
+    let tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+    await find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/api').props.onClick()
+    let current = composer.draft()
+    assert.equal(current.text, '@packages/api/ please fix the bug')
+    assert.deepEqual(current.references.map((ref) => ref.clipboardText), ['@packages/api/'])
+
+    // Re-render the selector as React would after the first bind (bound = api),
+    // then pick B.
+    bundle.seed(['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'binding' }, 'session-hero', true, false, null])
+    tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+    await find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/web').props.onClick()
+    current = composer.draft()
+    assert.equal(current.text, '@packages/web/ please fix the bug', 'A is gone, B is first, the text is untouched')
+    assert.deepEqual(current.references.map((ref) => ref.clipboardText), ['@packages/web/'])
+    assert.equal(current.references[0].offset, 0)
+  }
+
+  // Case 2: the draft starts empty, so the first pick uses addReferences; the
+  // second pick still has to remove that chip.
+  {
+    const composer = statefulComposer('')
+    const sessions = { binding: () => ({ ctx: {} }) }
+    const services = { sessions, conversation: { input: { for: () => composer.shell, shellFor: () => composer.shell } } }
+    const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, 'session-hero', true, false, null], services })
+    let tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+    await find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/api').props.onClick()
+    assert.equal(composer.draft().text, '@packages/api/ ')
+    assert.equal(composer.draft().references.length, 1)
+
+    bundle.seed(['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'binding' }, 'session-hero', true, false, null])
+    tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+    await find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/web').props.onClick()
+    const current = composer.draft()
+    assert.equal(current.text, '@packages/web/ ')
+    assert.deepEqual(current.references.map((ref) => ref.clipboardText), ['@packages/web/'])
+    assert.equal(current.references[0].offset, 0)
+  }
+
+  // Case 3: the user typed after the first chip and @-mentioned a file: the
+  // file chip and the typed text survive, shifted, and only A is removed.
+  {
+    const composer = statefulComposer('look at @packages/web/README.md now')
+    const draftWithA = {
+      text: '@packages/api/ look at @packages/web/README.md now',
+      references: [
+        { source: 'reference', ref: '@packages/api/', label: 'api/', appearance: 'folder', clipboardText: '@packages/api/', offset: 0, length: 14 },
+        { source: 'reference', ref: '@packages/web/README.md', label: 'README.md', appearance: 'file', clipboardText: '@packages/web/README.md', offset: 23, length: 24 },
+      ],
+    }
+    composer.shell.setDraft(draftWithA)
+    const sessions = { binding: () => ({ ctx: {} }) }
+    const services = { sessions, conversation: { input: { for: () => composer.shell, shellFor: () => composer.shell } } }
+    const { bundle, seat } = renderHero({ seeds: ['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'binding' }, 'session-hero', true, false, null], services })
+    const tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+    await find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/web').props.onClick()
+    const current = composer.draft()
+    assert.equal(current.text, '@packages/web/ look at @packages/web/README.md now')
+    assert.deepEqual(current.references.map((ref) => [ref.clipboardText, ref.offset, ref.appearance]), [
+      ['@packages/web/', 0, 'folder'],
+      ['@packages/web/README.md', 23 - 15 + 15, 'file'],
+    ])
+  }
+})
+
+test('a plain-text fallback also replaces an earlier repository mention instead of stacking', async () => {
+  // A shell without structured APIs: setDraft takes a string only.
+  const texts = []
+  let current = 'hello'
+  const shell = { setDraft: (next) => { texts.push(next); current = typeof next === 'string' ? next : next.text }, snapshot: { get draft() { return current } } }
+  const sessions = { binding: () => ({ ctx: {} }) }
+  const services = { sessions, conversation: { input: { for: () => shell, shellFor: () => shell } } }
+  const { bundle, seat } = renderHero({ seeds: ['ready', SESSION_DATA, 'session-hero', true, false, null], services })
+  let tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+  await find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/api').props.onClick()
+  assert.equal(current, '@packages/api/ hello')
+  bundle.seed(['ready', { ...SESSION_DATA, repoRoot: 'C:/work/packages/api', source: 'binding' }, 'session-hero', true, false, null])
+  tree = bundle.renderChecked('HeroRepoPicker', seat.component, seat.inject('session-hero'))
+  await find(tree, (node) => node.props?.['data-lite-git-herorepopick'] === 'packages/web').props.onClick()
+  assert.equal(current, '@packages/web/ hello')
 })
 
 test('workspaceSelectionVisible: a session listed in a workspace is shown, one being moved is hidden', () => {
