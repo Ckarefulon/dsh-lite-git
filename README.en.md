@@ -295,7 +295,7 @@ are in [`docs/CONTRACT.md`](./docs/CONTRACT.md).
 
 ```sh
 npm test          # unit + real-git e2e + artifact self-check
-npm run test:e2e  # the real-git suite alone (23 sections building their own fixtures, 294 assertions)
+npm run test:e2e  # the real-git suite alone (28 sections building their own fixtures, 452 assertions)
 npm run check     # artifact self-check alone (catches boot-breaking mistakes without restarting DSH)
 npm run test:live # probe a running DSH (not part of npm test; needs the app running)
 ```
@@ -305,11 +305,13 @@ npm run test:live # probe a running DSH (not part of npm test; needs the app run
 | `test/parse.test.mjs` | porcelain v2 and numstat parsing, including a rename, a staged delete, a conflict, a non-ASCII path and a path with a space |
 | `test/diff.test.mjs` | diff synthesis (missing trailing newline, binary, CRLF), truncation that never splits a character, per-file splitting |
 | `test/store.test.mjs` | binding-key normalization, bindings/preferences/trash round-trips, corruption tolerance, no lost update under concurrent writers |
+| `test/binding.test.mjs` | the binding mode remembered per workspace, per-session bindings (including the difference between an explicit unbind `null` and "not decided yet" `undefined`), what switching between workspace and session modes clears, and repository detection from conversation content (`@` mentions, relative paths, repository names, ties staying unbound) |
 | `test/index.test.mjs` | Config fields and defaults, **the route carrier and single registration**, error-code mapping |
 | `test/client.test.mjs` | the real bundle loaded from the manifest's exact path; the three tab types' ids/kinds/guide/keepMounted; every slot key being a registered id; both dictionaries and every failure code; the three hook-free components asserted on their element trees |
 | `test/seats.test.mjs` | **every registered seat rendered**, including hidden and no-session states. This one closes a blind spot: `client.test.mjs` never renders the three bodies, and a render-time error in a body blanks the whole panel — which really happened (a `const` named by a dependency array before it was declared threw a ReferenceError and white-screened the panel while the rest of the suite stayed green) |
+| `test/hero.test.mjs` | the new-conversation repository selector: shown only in a per-conversation workspace; both the menu and the panel list repositories by relative path; choosing one inserts a real `@folder/` reference at the very front of the composer draft through the composer's own `setDraft`/`addReferences` (keeping existing text, references and their shifted offsets) and calls `bind`; "Auto-detect" calls `setMode auto`; hidden while the draft is being moved to another workspace's blank session |
 | `test/focus.test.mjs` | **the only suite that runs effects**: the real bundle against a small React (state, effects with dependency comparison, callbacks, refs), asserting that "looked at again" really happens — one read on open, another on a return, a burst of returns read once, switching the tab away and back counting too — and **where the tick state comes from**: everything ticked on open, an untick surviving a refresh, a newcomer arriving ticked, a path that left the list dropping its memory, and a commit carrying exactly the ticked paths; and the context button: a new branch reads Publish, pressing it really sends `push`, the spinner says Publishing, and it returns to Fetch once the upstream exists. No other suite runs effects, so they cannot see this class of bug |
-| `test/e2e.mjs` | real git through the real handler and route layers: reading a status **leaves the index byte-identical**, a commit contains only the ticked paths (and leaves a terminal's own staging alone), a conflict is refused by the host and named, push to a local bare remote, a rejected push, discarding one file / everything / a rename / an added-then-deleted file, trash add-delete-clear, per-repository filtering, scan depth |
+| `test/e2e.mjs` | real git through the real handler and route layers: reading a status **leaves the index byte-identical**, a commit contains only the ticked paths (and leaves a terminal's own staging alone), a conflict is refused by the host and named, push to a local bare remote, a rejected push, discarding one file / everything / a rename / an added-then-deleted file, trash add-delete-clear, per-repository filtering, scan depth; S28 uses a real multi-repository workspace to verify both binding modes, what switching clears, per-session binding and unbinding, and the relative paths of candidates |
 | `test/check.mjs` | the manifest's targets all exist and reach the tarball, the patch layer is one row with no secret, the two copies of the wire contract agree, the dictionaries agree with `locale/*.json`, every `t('literal')` resolves, the README and workflow are present and say the right things |
 | `scripts/check-client-bundle.mjs` | reproduces client-modules' resolution: does the file `exports["./client"]` names actually exist |
 
@@ -323,8 +325,15 @@ judgement should be revisited; it is recorded in `docs/CONTRACT.md`.
 
 ## Known limitations
 
-- One repository per workspace, one remote per push (`origin` when present). No submodules, worktrees, branch
-  switching, history list, or stash.
+- One repository per workspace (per-workspace mode) or per conversation (per-conversation mode), one remote per push
+  (`origin` when present). No submodules, worktrees, branch switching, history list, or stash.
+- Automatic detection in per-conversation mode reads only the **text of the user's own messages** (`@` mentions, paths
+  written in the text, repository names); it does not read assistant replies, tool output or file content. It is a
+  conservative content match among the candidate repositories, not semantic understanding. When the signal is ambiguous
+  (several repositories mentioned equally) the conversation stays unbound until a later message; if an assistant edits a
+  repository the user never mentioned, pick it by hand.
+- The new-conversation repository selector appears only when **that workspace is set to per-conversation mode**. In the
+  default per-workspace mode the new-conversation screen looks exactly as before, with no extra selector.
 - Fetch runs `git fetch --prune`, which deletes remote-tracking refs for branches the remote no longer has (matching
   GitHub Desktop).
 - Your commit hooks run. A hook that blocks is your hook; `timeoutMs` is the only backstop.

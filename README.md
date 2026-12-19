@@ -250,7 +250,7 @@ lib/client.js          浏览器半边：三个 tab 类型 + 面板/回收站/di
 
 ```sh
 npm test          # 单测 + 真 git 的 e2e + 产物自检
-npm run test:e2e  # 只跑真 git 的 e2e（23 个小节，各自造自己的夹具，294 项断言）
+npm run test:e2e  # 只跑真 git 的 e2e（28 个小节，各自造自己的夹具，452 项断言）
 npm run check     # 只用产物自检（不启 DSH 也能发现会让 DSH 起不来的问题）
 npm run test:live # 探测一个正在运行的 DSH（不在 npm test 里，需要跑着应用）
 ```
@@ -260,11 +260,13 @@ npm run test:live # 探测一个正在运行的 DSH（不在 npm test 里，需�
 | `test/parse.test.mjs` | porcelain v2 与 numstat 解析，含重命名、暂存删除、冲突、非 ASCII 路径、带空格的路径 |
 | `test/diff.test.mjs` | diff 合成（含无尾换行、二进制、CRLF）、按行截断不切断多字节字符、按文件切分 |
 | `test/store.test.mjs` | 绑定键归一、绑定/偏好/回收站往返、坏文件容错、并发写不丢更新 |
+| `test/binding.test.mjs` | 按工作区记住的绑定模式、会话级绑定（含显式解绑 `null` 与「还没决定」`undefined` 的区别）、按工作区/按会话切换时清空什么、从对话内容识别仓库（`@` 引用、相对路径、仓库名、平局保持未绑定） |
 | `test/index.test.mjs` | Config 字段与默认值、**路由载体与「只注册一次」**、错误码映射 |
 | `test/client.test.mjs` | 按 manifest 的确切路径加载真实 bundle；三个 tab 类型的 id/kind/guide/keepMounted；每个 slot key 都是注册过的 id；字典与错误码齐全；无 hook 的三个组件按渲染树断言 |
 | `test/seats.test.mjs` | **把每个注册进来的 seat 都渲染一遍**，含隐藏态和无 session 态。这是补盲区的：`client.test.mjs` 从不渲染三个 body，而 body 渲染期抛错就是整个面板变白（真实发生过——一个 `const` 被依赖数组提前引用，ReferenceError 打白了面板，而其余测试全绿） |
+| `test/hero.test.mjs` | 新建对话的仓库选择：只在按会话模式的工作区出现；菜单与面板的仓库列表用相对路径；选中后通过真实 composer 的 `setDraft`/`addReferences` 在输入框最前面插入 `@仓库文件夹/` 的真实引用（保留原有文字、引用与引用偏移），并调用 `bind`；选「自动识别」走 `setMode auto`；工作区正在切换（草稿移到新工作区的空会话）时隐藏 |
 | `test/focus.test.mjs` | **唯一会跑 effect 的套件**：拿真实 bundle 跑在一个小号 React 上（state / effect / 依赖比较 / ref），断言「重新看向面板」真的发生了——打开读一次、回来再读一次、冷却期内的连发只读一次、切走再切回也算——以及**勾选状态是怎么来的**：打开全勾、取消勾的刷新后仍不勾、新出现的自动勾上、离开列表的路径清掉记忆、提交带的就是那几条路径；还有上下文按钮：新分支显示 Publish，按下去发的确实是 `push`、转圈显示 Publishing、成功后回到 Fetch |
-| `test/e2e.mjs` | 真实 git、真实 handler、真实路由层：读状态**不改索引**（前后 `git status` 逐字节比对）、提交只含勾选路径（且终端里另存的暂存不受影响）、冲突被宿主点名拒绝、push 到本地裸远端、推送被拒、舍弃单文件/全部/重命名/新增删除、回收站增删清空、按仓库过滤、扫描深度 |
+| `test/e2e.mjs` | 真实 git、真实 handler、真实路由层：读状态**不改索引**（前后 `git status` 逐字节比对）、提交只含勾选路径（且终端里另存的暂存不受影响）、冲突被宿主点名拒绝、push 到本地裸远端、推送被拒、舍弃单文件/全部/重命名/新增删除、回收站增删清空、按仓库过滤、扫描深度；S28 用真实的多仓库工作区验证按工作区/按会话两种绑定模式、切换清空、会话级绑定与会话级解绑、以及候选仓库的相对路径 |
 | `test/check.mjs` | manifest 指向的文件都存在且进得了 tarball、patch 层只有一行且没有密钥、两份线协议字面量一致、字典与 `locale/*.json` 一致、每个 `t('字面量')` 都能查到、README/workflow 的存在性与内容 |
 | `scripts/check-client-bundle.mjs` | 复刻 client-modules 的判定：`exports["./client"]` 指向的文件是否真的存在 |
 
@@ -275,7 +277,9 @@ npm run test:live # 探测一个正在运行的 DSH（不在 npm test 里，需�
 
 ## 已知限制
 
-- 一个工作区绑一个仓库，一个仓库一次推一个远端（有 `origin` 就优先它）。不做子模块、worktree、分支切换、历史列表、stash。
+- 一个工作区（按工作区模式）或一个会话（按会话模式）绑一个仓库，一个仓库一次推一个远端（有 `origin` 就优先它）。不做子模块、worktree、分支切换、历史列表、stash。
+- 按会话模式的自动识别只看**用户自己发的消息文本**（`@` 引用、消息里写到的路径、仓库名），不读助手回复、工具输出或文件内容；它是在候选仓库之间做内容匹配的保守启发式，不是语义理解。信号有歧义（多个仓库被同等提到）时保持未绑定，等后续消息；如果 AI 在回复里改了仓库而用户消息没提到它，仍需要手选。
+- 新建对话里的仓库选择只在**该工作区被设为按会话模式**时出现；在默认的按工作区模式下新建对话，界面保持原样，没有额外的仓库选择。
 - Fetch 用的是 `git fetch --prune`，会删掉远端已经删除的分支对应的 remote-tracking ref（和 GitHub Desktop 一致）。
 - 提交会跑你自己的 commit hook。卡住的 hook 是你自己的 hook；`timeoutMs` 是唯一的兜底。
 - 回收站只存那一个 **diff**。恢复是把它 `git apply` 回去，所以能恢复出一模一样的字节（CRLF、无尾换行、
