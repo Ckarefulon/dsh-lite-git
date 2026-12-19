@@ -138,7 +138,8 @@ right column, guide page
   starts with the **binding mode** (per workspace / per conversation), then the current binding, the
   repository list and the manual path field; picking a repository or typing a path binds it and returns
   to the panel. The header carries **only this one bind icon button** — there is no "last fetch" line,
-  no auto-detect tag beside the repository name and no mode menu in the header any more.
+  and beside the repository name there is **no tag at all** (neither "auto-detect" nor
+  "session binding"), and no mode menu in the header any more.
   **A workspace that is itself a Git repository can open this page and be rebound too**: its list shows
   the workspace itself (`.`) plus the sub-repositories inside it by relative path, and a note under the
   mode switch says that picking another repository rebinds it to that one. Picking the same repository

@@ -688,6 +688,54 @@ test('the header has one icon-only bind button, never a mode menu, a mode tag or
   }
 })
 
+test('no mode tag is drawn beside the repository name in session mode either — manually bound or detected', () => {
+  const bundle = loadBundle()
+  const { ctx, seats } = createCtx()
+  bundle.apply(ctx)
+  const body = seats.find((seat) => seat.name === 'sidebar.right.pane.tab' && seat.key === 'dsh-lite-git/git')
+  const props = bodyProps(ctx)
+  const { ZH, interpolate } = bundle.internals
+  const t = (key, params) => interpolate(Object.prototype.hasOwnProperty.call(ZH, key) ? ZH[key] : key, params)
+  const status = (source) => ({
+    ok: true,
+    mode: 'session',
+    source,
+    repoRoot: 'C:/repo',
+    repoName: 'repo',
+    branch: { head: 'main', detached: false, ahead: 0, behind: 0, upstream: null },
+    head: { oid: 'a'.repeat(40), short: 'aaaaaaa', subject: 'init' },
+    remotes: [],
+    lastFetchAt: null,
+    autoFetchMs: 0,
+    summaryScript: '',
+    prefs: { trashHardDelete: false, trashShowAllRepos: false, openWith: '' },
+    files: [],
+    counts: { files: 0, staged: 0, partial: 0, conflicted: 0, additions: 0, deletions: 0 },
+    primary: 'fetch',
+    workspacePath: 'C:/repo',
+    workspaceIsRepoRoot: false,
+  })
+  for (const source of ['binding', 'detected']) {
+    bundle.seed([status(source), 'ready', null, null, null])
+    const tree = bundle.renderChecked('GitBody', body.component, { ...props, t })
+    // Text walker over host nodes only (IconButton etc. are components whose title is visible text).
+    const textOfNode = (node) => {
+      if (node === null || node === undefined) return ''
+      if (typeof node === 'string' || typeof node === 'number') return String(node)
+      if (Array.isArray(node)) return node.map(textOfNode).join('')
+      if (typeof node.type === 'function') return ''
+      return (node.children ?? []).map(textOfNode).join('')
+    }
+    const headText = textOfNode(tree.children[0])
+    assert.ok(headText.includes('repo'), 'the repository name is in the header')
+    assert.ok(!headText.includes('会话绑定'), `no 会话绑定 tag in the header (${source})`)
+    assert.ok(!headText.includes('自动识别'), `no 自动识别 tag in the header (${source})`)
+    const html = JSON.stringify(tree)
+    assert.ok(!html.includes('lite-git-modeTag'), 'no mode tag element in the whole panel')
+    assert.ok(!html.includes('data-lite-git-mode-tag'), 'no mode-tag attribute in the whole panel')
+  }
+})
+
 test('the diff tab hands the file to a program, and the menu offers the ones the host listed', () => {
   const bundle = loadBundle()
   const { ctx, seats } = createCtx()

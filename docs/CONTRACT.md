@@ -340,8 +340,8 @@ message can change the evidence. Entering session mode clears the workspace's
 
 **The bind page.** In the client, the header carries only the bind icon button
 (`data-lite-git-bindbtn`), the refresh and trash icons and the context button;
-there is no last-fetch line, no mode menu and no auto-detect tag beside the
-repository name. The bind page (`data-lite-git="bind"` when a repository is
+there is no last-fetch line, no mode menu and no tag of any kind beside the
+repository name (neither the auto-detect tag nor a "session binding" tag). The bind page (`data-lite-git="bind"` when a repository is
 bound, `"picker"` when not) is rendered for an unbound workspace and when the
 bind button is pressed; it starts with the title row, then the mode switch
 (`ModeSwitch`), the mode hint, the rebind hint when `workspaceIsRepoRoot`, and
