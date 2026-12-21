@@ -618,16 +618,19 @@ numbers are for the whole diff.
 
 **A paired line repeats the colour, a shade stronger.** git's unified format does
 not say which removed line became which added one — it only groups the runs — so
-`pairChangedRows` pairs them by position within a hunk, and `changedSpans` runs a
-character-level LCS over each pair so only the characters that actually differ get
-the stronger background. Two consequences are deliberate:
+`pairChangedRows` pairs them by position within a hunk. `changedSpans` compares
+token sequences, not individual characters: consecutive Unicode letters or
+digits are one token, while every other character (punctuation, whitespace,
+symbols) is its own. Only tokens absent from the common subsequence get the
+stronger background — the entire changed token, never just an edge letter.
+Two consequences are deliberate:
 
 - a run that removed two lines and added five pairs the first two and leaves the
   rest unpaired, so their whole row keeps the plain colour — the remaining three
   have no counterpart to compare against;
-- a line longer than 2000 code points is not compared at all. It is a minified
-  bundle, where a character diff has nothing to say, and the O(n·m) table is not
-  worth building for it.
+- a line longer than 2000 UTF-16 code units is not compared at all. It is a
+  minified bundle, where the O(n·m) token table is not worth building; its rows
+  keep the plain diff colour.
 
 **A rename git cannot see is paired by content.** `git mv` produces a `2 <new>`
 record with the original path attached. Renaming in a file manager produces

@@ -778,33 +778,73 @@ describe('pure helpers', () => {
     assert.equal(pairs.get(del + 3), undefined)
   })
 
-  it('find the characters that changed, not the whole line', () => {
-    const spans = internals.changedSpans('let total = a - b', 'let total = a + b')
-    // `let total = a ` is 14 code points, so the sign is at index 14.
-    assert.deepEqual(spans.before, [[14, 15]], 'only the minus changed on the old side')
-    assert.deepEqual(spans.after, [[14, 15]], 'and the plus on the new side')
+  it('find the words that changed, not just the whole line or single letters', () => {
+    const spans = internals.changedSpans('let total = alpha - beta', 'let total = omega + beta')
+    // `let total = ` is 12 code points; alpha spans [12, 17), then ` - ` is [17, 20).
+    assert.deepEqual(spans.before, [[12, 17], [18, 19]], 'the identifier and the operator are separate tokens')
+    assert.deepEqual(spans.after, [[12, 17], [18, 19]])
+    assert.deepEqual(
+      internals.splitBySpans('let total = alpha - beta', spans.before),
+      ['let total = ', { text: 'alpha', at: 12 }, ' ', { text: '-', at: 18 }, ' beta'],
+      'unchanged whitespace stays plain and highlights are whole tokens',
+    )
 
-    // A pure insertion marks only what arrived.
-    const inserted = internals.changedSpans('abc', 'abcd')
+    // A pure insertion marks the inserted tokens; whitespace is a token of its
+    // own because it is not a run of letters or digits.
+    const inserted = internals.changedSpans('abc', 'abc def')
     assert.deepEqual(inserted.before, [])
-    assert.deepEqual(inserted.after, [[3, 4]])
+    assert.deepEqual(inserted.after, [[3, 4], [4, 7]])
 
-    // A pure deletion marks only what left.
-    const removed = internals.changedSpans('abcd', 'abc')
-    assert.deepEqual(removed.before, [[3, 4]])
+    // A pure deletion marks only the tokens that left.
+    const removed = internals.changedSpans('abc def', 'abc')
+    assert.deepEqual(removed.before, [[3, 4], [4, 7]])
     assert.deepEqual(removed.after, [])
+    assert.deepEqual(internals.changedSpans('abc def', 'abc xyz').after, [[4, 7]])
 
     // Identical text has nothing to mark, which is what stops a pure rename (or a
     // whitespace-only edit) from lighting up a whole line.
     const same = internals.changedSpans('same', 'same')
     assert.deepEqual(same.before, [])
     assert.deepEqual(same.after, [])
+
+    // Punctuation breaks words; moving it is a change even when the same letters
+    // remain, and a replacement doesn't match letters from unrelated tokens.
+    const reordered = internals.changedSpans('file_name + file', 'file name + file')
+    assert.deepEqual(reordered.before, [[4, 5]])
+    assert.deepEqual(reordered.after, [[4, 5]])
+    const replaced = internals.changedSpans('alpha', 'beta')
+    assert.deepEqual(replaced.before, [[0, 5]])
+    assert.deepEqual(replaced.after, [[0, 4]])
+    assert.deepEqual(
+      internals.changedSpans('let total = a - b', 'let total = a + b').before,
+      [[14, 15]],
+      'operator-only changes remain isolated',
+    )
+
+    // Letters and digits together form one run: `v124` → `v134` marks the whole
+    // token `v134`, and digits are not split into single-character tokens.
+    assert.deepEqual(internals.changedSpans('v123 -> v124', 'v123 -> v134').after, [[8, 12]])
+    assert.deepEqual(internals.changedSpans('a::b', 'a:::b').after, [[3, 4]])
+
+    // Chinese has no spaces, so a whole unbroken run is one token; the whole
+    // token is marked when any part of it differs.
+    assert.deepEqual(internals.changedSpans('提交说明文字', '提交信息文字').before, [[0, 6]])
+    assert.deepEqual(internals.changedSpans('提交说明文字', '提交信息文字').after, [[0, 6]])
+    assert.deepEqual(internals.changedSpans('😀x', '😁x').before, [[0, 2]])
+    assert.deepEqual(internals.changedSpans('😁x', '😀x').before, [[0, 2]])
+    assert.deepEqual(internals.splitBySpans('😁x', [[0, 2]]), [{ text: '😁', at: 0 }, 'x'])
+
+    // The LCS table stays small and exact on a long alternating run of
+    // single-character tokens, and a single extra punctuation token is found.
+    const prefix = `${'a1'.repeat(32767)}a`.slice(0, 1600)
+    assert.deepEqual(internals.changedSpans(prefix, prefix), { before: [], after: [] })
+    assert.deepEqual(internals.changedSpans('one = two', 'one == two').after, [[5, 6]])
   })
 
   it('skip the character comparison on a line too long to be worth it', () => {
     const huge = 'x'.repeat(3000)
     const spans = internals.changedSpans(huge, `${huge}y`)
-    assert.deepEqual(spans, { before: [], after: [] }, 'a minified line is not diffed by character')
+    assert.deepEqual(spans, { before: [], after: [] }, 'a minified line is not diffed by token')
   })
 
   it('split a line around the changed spans it was given', () => {
@@ -813,27 +853,26 @@ describe('pure helpers', () => {
     assert.deepEqual(internals.splitBySpans('abc', []), ['abc'])
   })
 
-  it('highlight the changed characters inside a paired row', () => {
+  it('highlight every character of a changed word inside a paired row', () => {
     const rows = internals.diffRows(
-      ['diff --git a/a.txt b/a.txt', '--- a/a.txt', '+++ b/a.txt', '@@ -1 +1 @@', '-let x = a - b', '+let x = a + b', ''].join('\n'),
+      ['diff --git a/a.txt b/a.txt', '--- a/a.txt', '+++ b/a.txt', '@@ -1 +1 @@', '-let x = alpha - beta', '+let x = omega + beta', ''].join('\n'),
     )
     const tree = internals.renderDiffRows(rows, new Map(), null, () => {}, (key) => key)
+    const displayed = (node) => {
+      if (typeof node === 'string') return node
+      if (node?.text !== undefined) return typeof node.text === 'string' ? node.text : displayed(node.text)
+      return (node?.children ?? []).map(displayed).join('')
+    }
     const highlighted = []
     const walk = (node) => {
       if (node === null || node === undefined) return
       if (Array.isArray(node)) return node.forEach(walk)
       if (typeof node !== 'object') return
-      if (node.props?.className === 'lite-git-codeChanged') highlighted.push(node.children)
+      if (node.type === 'span' && node.props?.className === 'lite-git-codeChanged') highlighted.push(displayed(node))
       for (const child of node.children ?? []) walk(child)
     }
     walk(tree)
-    // The stub turns a bare string child into a `#text` node, so read the text
-    // out of it rather than comparing the node itself.
-    assert.deepEqual(
-      highlighted.map((children) => [].concat(children).map((child) => child?.text ?? child).join('')),
-      ['-', '+'],
-      'exactly the two characters that differ are marked',
-    )
+    assert.deepEqual(highlighted, ['alpha', '-', 'omega', '+'])
   })
 
   it('work out how many lines each gap between hunks left out', () => {
